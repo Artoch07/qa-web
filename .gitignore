@@ -1,0 +1,9 @@
+# Análisis guardados: contienen datos de las webs revisadas, nunca se suben
+resultados_app/
+resultados*/
+*.xlsx
+__pycache__/
+*.pyc
+build/
+dist/
+.venv/

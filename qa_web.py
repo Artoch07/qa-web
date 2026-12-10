@@ -1,0 +1,1170 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+qa_web.py - Revisión de calidad (QA) de una web completa.
+
+Dada una URL, rastrea las páginas internas y comprueba:
+  1. Texto de relleno "lorem ipsum" (texto visible, <title>, meta description
+     y atributos alt/title de las imágenes).
+  2. URLs rotas: enlaces <a>, imágenes, CSS, JS e iframes (internos y externos).
+  3. Jerarquía de encabezados h1..h6: falta de h1, h1 duplicado, saltos de
+     nivel (h2 -> h4) y encabezados vacíos.
+  4. Errores del servidor visibles (base de datos caída, errores/avisos de PHP).
+  5. Fallos graves: noindex, robots.txt que bloquea todo, canonical a otro dominio,
+     contenido mixto, http sin redirección a https, enlaces a entornos de pruebas,
+     tel:/mailto: mal formados, contenido de ejemplo o shortcodes sin procesar,
+     falta de aviso legal / privacidad / cookies, falta de <title>.
+  6. Avisos (a tener en cuenta): meta description, títulos y descripciones
+     duplicados, sitemap, 404 que devuelve 200, imágenes sin alt, enlaces sin
+     texto, lang, viewport, páginas lentas, imágenes de más de 1 MB, enlaces
+     internos con redirección y año de copyright desactualizado.
+
+Genera en la carpeta de salida:
+  informe.md   informe legible, agrupado por tipo de fallo
+  fallos.csv   una fila por fallo (pagina, tipo, detalle) para pasar a un cliente
+
+Uso:
+    python qa_web.py https://ejemplo.es/ --inseguro
+    python qa_web.py https://ejemplo.es/ --max-paginas 50 --delay 0.5   (sin --max-paginas: todas)
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import re
+import sys
+import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import unquote, urljoin, urldefrag, urlparse
+
+import requests
+from bs4 import BeautifulSoup
+
+NAVEGADOR = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 QA-Web"
+)
+
+RE_LOREM = re.compile(
+    r"lorem\s+ipsum|dolor\s+sit\s+amet|consectetur\s+adipiscing|"
+    r"adipiscing\s+elit|sed\s+do\s+eiusmod|\bipsum\s+dolor\b",
+    re.IGNORECASE,
+)
+
+# Mensajes que muestra la web cuando el servidor falla (WordPress/PHP): la página
+# "carga", pero el usuario solo ve el error.
+RE_ERROR_SERVIDOR = re.compile(
+    r"Error establishing a database connection|Error al establecer una conexión con la base de datos|"
+    r"There has been a critical error on this website|Ha habido un error crítico en esta web|"
+    r"Briefly unavailable for scheduled maintenance|"
+    r"(?:Fatal|Parse) error:\s|Uncaught (?:Error|Exception)|"
+    r"\b(?:Warning|Notice|Deprecated): .{1,300}? on line \d+|"
+    r"502 Bad Gateway|503 Service (?:Temporarily )?Unavailable|504 Gateway Time-?out",
+    re.IGNORECASE,
+)
+TIPO_ERROR_SERVIDOR = "Error del servidor en la página"
+
+# Extensiones que no son páginas HTML: no se rastrean, solo se comprueban
+EXT_NO_HTML = {
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".svg", ".ico", ".bmp",
+    ".pdf", ".zip", ".rar", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+    ".mp3", ".mp4", ".avi", ".mov", ".css", ".js", ".json", ".xml", ".woff",
+    ".woff2", ".ttf", ".eot", ".txt",
+}
+
+ESQUEMAS_IGNORADOS = ("mailto:", "tel:", "javascript:", "data:", "sms:", "whatsapp:")
+
+# Estados que suelen significar "el sitio bloquea bots", no "enlace roto"
+ESTADOS_DUDOSOS = {400, 401, 403, 405, 429, 999}
+
+
+@dataclass
+class Fallo:
+    pagina: str
+    tipo: str
+    detalle: str
+    paginas: list[str] = field(default_factory=list)  # si el fallo se repite en varias
+    usuario: str = ""   # qué ve o nota el usuario al navegar
+    raw: str = ""       # href/src tal cual en el HTML de `pagina` (para localizarlo en el recorrido)
+    gravedad: str = "Fallo"   # "Fallo" (grave) o "Aviso" (a tener en cuenta)
+
+
+@dataclass
+class Recurso:
+    url: str
+    origen: str   # página donde se encontró
+    tag: str      # a, img, link, script
+    raw: str = "" # href/src tal como está escrito en el HTML
+    texto: str = ""   # texto visible del enlace / alt de la imagen
+    zona: str = ""    # menú, pie de página o contenido
+
+
+# ---------------------------------------------------------------------------
+# Utilidades
+# ---------------------------------------------------------------------------
+
+def normalizar(url: str) -> str:
+    """Quita el #fragmento y unifica la barra final de la raíz."""
+    url, _ = urldefrag(url.strip())
+    return url
+
+
+def clave_url(url: str) -> str:
+    """Clave para detectar duplicados: /x y /x/ son la misma página."""
+    u = normalizar(url)
+    return u if urlparse(u).path in ("", "/") else u.rstrip("/")
+
+
+def host_base(url: str) -> str:
+    h = urlparse(url).netloc.lower()
+    return h[4:] if h.startswith("www.") else h
+
+
+def es_interna(url: str, base: str) -> bool:
+    return host_base(url) == base
+
+
+def tiene_ext_no_html(url: str) -> bool:
+    ruta = urlparse(url).path.lower()
+    return any(ruta.endswith(e) for e in EXT_NO_HTML)
+
+
+# ---------------------------------------------------------------------------
+# Análisis de una página
+# ---------------------------------------------------------------------------
+
+def texto_visible(soup: BeautifulSoup) -> str:
+    copia = BeautifulSoup(str(soup), "lxml")
+    for t in copia(["script", "style", "noscript", "template"]):
+        t.decompose()
+    return re.sub(r"\s+", " ", copia.get_text(" ")).strip()
+
+
+def buscar_lorem(soup: BeautifulSoup) -> list[str]:
+    """Devuelve fragmentos de contexto donde aparece lorem ipsum."""
+    fuentes: list[tuple[str, str]] = [("texto", texto_visible(soup))]
+    if soup.title and soup.title.string:
+        fuentes.append(("<title>", soup.title.string))
+    meta = soup.find("meta", attrs={"name": "description"})
+    if meta and meta.get("content"):
+        fuentes.append(("meta description", meta["content"]))
+    for img in soup.find_all("img"):
+        for attr in ("alt", "title"):
+            if img.get(attr):
+                fuentes.append((f"img {attr}", img[attr]))
+
+    hallazgos = []
+    for donde, txt in fuentes:
+        m = RE_LOREM.search(txt)
+        if m:
+            ini = max(0, m.start() - 40)
+            fin = min(len(txt), m.end() + 60)
+            hallazgos.append(f"[{donde}] ...{txt[ini:fin].strip()}...")
+    return hallazgos
+
+
+def buscar_error_servidor(texto: str) -> str:
+    """Devuelve el mensaje de error del servidor que aparece en el texto, o ''."""
+    m = RE_ERROR_SERVIDOR.search(texto)
+    return m.group(0).strip() if m else ""
+
+
+def revisar_encabezados(soup: BeautifulSoup) -> list[tuple[str, str]]:
+    """Devuelve lista de (tipo, detalle) con los problemas de jerarquía."""
+    problemas: list[tuple[str, str]] = []
+    encabezados = soup.find_all(re.compile(r"^h[1-6]$"))
+    niveles = [(int(h.name[1]), re.sub(r"\s+", " ", h.get_text(" ")).strip())
+               for h in encabezados]
+
+    h1s = [t for n, t in niveles if n == 1]
+    if not h1s:
+        problemas.append(("Encabezados: falta h1", "La página no tiene ningún h1"))
+    elif len(h1s) > 1:
+        lista = " | ".join(f'"{t[:40]}"' for t in h1s)
+        problemas.append(("Encabezados: h1 duplicado",
+                          f"Hay {len(h1s)} h1: {lista}"))
+
+    previo = 0
+    for nivel, texto in niveles:
+        if not texto:
+            problemas.append(("Encabezados: vacío", f"h{nivel} sin texto"))
+        if previo and nivel > previo + 1:
+            problemas.append((
+                "Encabezados: salto de nivel",
+                f'De h{previo} a h{nivel} en "{texto[:50]}"',
+            ))
+        previo = nivel
+    return problemas
+
+
+def texto_elemento(el) -> str:
+    if el is None:
+        return ""
+    t = re.sub(r"\s+", " ", el.get_text(" ")).strip()
+    if not t:
+        img = el.find("img", alt=True)
+        t = (img.get("alt") if img else "") or el.get("aria-label") or el.get("title") or el.get("alt") or ""
+    return t.strip()[:70]
+
+
+def zona_elemento(el) -> str:
+    """Dónde está en la página: menú/cabecera, pie de página o contenido."""
+    if el is None:
+        return "el contenido de la página"
+    for p in [el, *el.parents]:
+        if not getattr(p, "name", None):
+            continue
+        marcas = " ".join([p.name, p.get("id") or "", " ".join(p.get("class") or [])]).lower()
+        if p.name == "footer" or "footer" in marcas:
+            return "el pie de página"
+        if p.name in ("header", "nav") or re.search(r"\b(header|menu|navbar|nav)\b", marcas):
+            return "el menú o cabecera"
+    return "el contenido de la página"
+
+
+def extraer_recursos(soup: BeautifulSoup, url_pagina: str) -> list[Recurso]:
+    recursos: list[Recurso] = []
+
+    def anadir(valor: str | None, tag: str, el=None):
+        if not valor:
+            return
+        valor = valor.strip()
+        if not valor or valor.startswith("#") or valor.lower().startswith(ESQUEMAS_IGNORADOS):
+            return
+        absoluta = normalizar(urljoin(url_pagina, valor))
+        if absoluta.startswith(("http://", "https://")):
+            recursos.append(Recurso(absoluta, url_pagina, tag, valor,
+                                    texto_elemento(el), zona_elemento(el)))
+
+    for a in soup.find_all("a", href=True):
+        anadir(a["href"], "a", a)
+    for img in soup.find_all("img"):
+        anadir(img.get("src") or img.get("data-src") or img.get("data-lazy-src"), "img", img)
+    for link in soup.find_all("link", href=True):
+        if any(r in (link.get("rel") or []) for r in ("stylesheet", "icon", "shortcut")):
+            anadir(link["href"], "link", link)
+    for s in soup.find_all("script", src=True):
+        anadir(s["src"], "script", s)
+    for f in soup.find_all("iframe"):
+        anadir(f.get("src") or f.get("data-src"), "iframe", f)
+    return recursos
+
+
+# ---------------------------------------------------------------------------
+# Comprobaciones adicionales (SEO, indexación, accesibilidad, seguridad, legal...)
+# ---------------------------------------------------------------------------
+
+AVISO = "Aviso"   # gravedad de lo "a tener en cuenta"; el resto son fallos graves
+
+# Contenido de ejemplo de plantillas/WordPress y shortcodes que no se han procesado
+RE_RELLENO = re.compile(
+    r"\[(?:contact-form-7|vc_|et_pb_|elementor-template|gravityform|wpforms|caldera_form|"
+    r"rev_slider|ninja_form|fusion_|av_)[^\]]{0,80}\]|"
+    r"Hello world!|¡Hola,? mundo!|\bSample Page\b|Página de ejemplo|Just another WordPress site|"
+    r"Otro sitio realizado con WordPress|Texto de ejemplo|Your text here|Escribe aquí tu texto|"
+    r"Add your text|Insert (?:your )?text here|Click here to edit|Haz clic para editar",
+    re.IGNORECASE,
+)
+RE_COPYRIGHT = re.compile(r"(?:©|\(c\)|copyright)\s*(?:\d{4}\s*[-–]\s*)?((?:19|20)\d{2})", re.I)
+RE_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+LEGALES = {  # página obligatoria (LSSI/RGPD) -> patrón en el texto o la URL de algún enlace
+    "aviso legal": r"aviso[\s_-]*legal|legal[\s_-]*notice|nota[\s_-]*legal",
+    "política de privacidad": r"privacidad|privacy|protecci[oó]n[\s_-]*de[\s_-]*datos",
+    "política de cookies": r"cookie",
+}
+SEGUNDOS_LENTA = 3.0
+BYTES_IMAGEN_PESADA = 1024 * 1024
+
+USUARIO_TIPO = {
+    "SEO: falta <title>": "La pestaña del navegador y el resultado de Google salen sin título (o con la URL).",
+    "SEO: falta meta description": "Google se inventa el texto bajo el título en los resultados de búsqueda.",
+    "SEO: título duplicado": "Varias páginas salen en Google con el mismo título: compiten entre sí y no se distinguen.",
+    "SEO: descripción duplicada": "Varias páginas tienen el mismo texto en Google: el usuario no sabe cuál elegir.",
+    "SEO: canonical a otro dominio": "Google puede ignorar esta página y mandar las visitas al otro dominio "
+                                     "(típico de webs copiadas desde el entorno de pruebas).",
+    "SEO: no hay sitemap.xml": "No se nota al navegar; Google tarda más en descubrir todas las páginas.",
+    "SEO: URL del sitemap con error": "El sitemap le dice a Google que indexe una página que no existe o da error.",
+    "SEO: página 404 devuelve 200": "Las direcciones que no existen no dan error 404: Google indexa páginas vacías.",
+    "Indexación: página con noindex": "La página no saldrá en Google. Grave si la web ya está publicada "
+                                      "(se suele olvidar al pasar de pruebas a producción).",
+    "Indexación: robots.txt bloquea toda la web": "Google no puede rastrear la web: no saldrá en los buscadores.",
+    "Seguridad: contenido mixto (http en https)": "El navegador bloquea esos recursos (imágenes, scripts o "
+                                                  "estilos que no salen) y puede quitar el candado.",
+    "Seguridad: http no redirige a https": "Quien entre escribiendo la dirección sin https ve la web como "
+                                           "«No segura» en el navegador.",
+    "Seguridad: la web no usa https": "El navegador marca la web como «No segura».",
+    "Enlace a entorno de pruebas": "Al hacer clic, el usuario va a una web de pruebas/desarrollo o a una "
+                                   "dirección que solo existe en el ordenador del desarrollador.",
+    "Enlace tel:/mailto: mal formado": "Al pulsar el teléfono o el correo no se abre la llamada o el email "
+                                       "correctamente.",
+    "Contenido de ejemplo o sin procesar": "Se ve texto de plantilla o un código entre corchetes (shortcode) "
+                                           "en lugar del contenido real, p. ej. un formulario que no aparece.",
+    "Legal: falta página obligatoria": "No se encuentra el enlace a una página legal obligatoria en España "
+                                       "(LSSI/RGPD): riesgo de sanción.",
+    "Accesibilidad: imágenes sin alt": "Los lectores de pantalla no pueden describir esas imágenes; también "
+                                       "empeora el SEO de imágenes.",
+    "Accesibilidad: enlaces sin texto": "Los lectores de pantalla anuncian «enlace» sin decir a dónde lleva "
+                                        "(típico de iconos de redes sociales).",
+    "Accesibilidad: falta idioma (lang)": "Los lectores de pantalla pueden leer el texto con la pronunciación "
+                                          "de otro idioma.",
+    "Móvil: falta meta viewport": "En el móvil la página se ve como en un ordenador, en miniatura.",
+    "Rendimiento: página lenta": "La página tarda en empezar a cargar: parte de los usuarios se va antes.",
+    "Rendimiento: imagen muy pesada": "La imagen tarda en cargar, sobre todo en el móvil, y gasta datos.",
+    "Enlace interno con redirección": "Funciona, pero pasa por una redirección: más lento y peor para el SEO.",
+    "Pie: año de copyright desactualizado": "Se ve un año antiguo (o futuro) en el pie: da imagen de web abandonada.",
+}
+GRAVEDAD_TIPO = {t: AVISO for t in (
+    "SEO: falta meta description", "SEO: título duplicado", "SEO: descripción duplicada",
+    "SEO: no hay sitemap.xml", "SEO: página 404 devuelve 200", "Accesibilidad: imágenes sin alt",
+    "Accesibilidad: enlaces sin texto", "Accesibilidad: falta idioma (lang)",
+    "Móvil: falta meta viewport", "Rendimiento: página lenta", "Rendimiento: imagen muy pesada",
+    "Enlace interno con redirección", "Pie: año de copyright desactualizado")}
+
+
+def nuevo_fallo(pagina: str, tipo: str, detalle: str, paginas=None, raw: str = "") -> Fallo:
+    return Fallo(pagina, tipo, detalle, paginas or [], USUARIO_TIPO.get(tipo, ""), raw,
+                 GRAVEDAD_TIPO.get(tipo, "Fallo"))
+
+
+def _ejemplos(items: list[str], n: int = 3) -> str:
+    vistos = list(dict.fromkeys(items))
+    resto = f" (+{len(vistos) - n} más)" if len(vistos) > n else ""
+    return ", ".join(vistos[:n]) + resto
+
+
+def _nombre_archivo(url: str) -> str:
+    return urlparse(url).path.rsplit("/", 1)[-1] or url
+
+
+def es_entorno_pruebas(url: str) -> bool:
+    h = (urlparse(url).hostname or "").lower()
+    return (h in ("localhost", "127.0.0.1", "0.0.0.0") or h.endswith((".local", ".test", ".localhost"))
+            or bool(re.match(r"^(staging|stage|dev|test|pre|preprod|desarrollo|pruebas)\.", h)))
+
+
+def revisar_pagina(soup: BeautifulSoup, url: str, recursos: list[Recurso], base: str,
+                   segundos: float = 0.0, x_robots: str = "") -> list[Fallo]:
+    """Comprobaciones de una sola página que no necesitan más peticiones."""
+    out: list[Fallo] = []
+
+    def add(tipo: str, detalle: str, raw: str = ""):
+        out.append(nuevo_fallo(url, tipo, detalle, raw=raw))
+
+    if not (soup.title and soup.title.get_text(strip=True)):
+        add("SEO: falta <title>", "La página no tiene <title>")
+    desc = soup.find("meta", attrs={"name": re.compile(r"^description$", re.I)})
+    if not (desc and (desc.get("content") or "").strip()):
+        add("SEO: falta meta description", "La página no tiene meta description")
+    robots = " ".join(m.get("content") or "" for m in
+                      soup.find_all("meta", attrs={"name": re.compile(r"^(robots|googlebot)$", re.I)}))
+    if "noindex" in f"{robots} {x_robots}".lower():
+        add("Indexación: página con noindex",
+            "La página pide no salir en Google (" + ("meta robots" if "noindex" in robots.lower()
+                                                     else "cabecera X-Robots-Tag") + ": noindex)")
+    can = soup.find("link", rel=lambda v: v and "canonical" in v)
+    if can and can.get("href"):
+        cu = urljoin(url, can["href"].strip())
+        if host_base(cu) != base:
+            add("SEO: canonical a otro dominio", f"El canonical apunta a {cu}")
+    if not soup.find("meta", attrs={"name": re.compile(r"^viewport$", re.I)}):
+        add("Móvil: falta meta viewport", "La página no tiene <meta name=\"viewport\">")
+    html = soup.find("html")
+    if not (html and (html.get("lang") or "").strip()):
+        add("Accesibilidad: falta idioma (lang)", "La etiqueta <html> no tiene atributo lang")
+
+    if url.startswith("https://"):
+        mixtos = [r.url for r in recursos if r.tag != "a" and r.url.startswith("http://")]
+        if mixtos:
+            add("Seguridad: contenido mixto (http en https)",
+                f"Recursos cargados por http: {_ejemplos(mixtos)}")
+    for r in recursos:
+        if r.tag == "a" and es_entorno_pruebas(r.url) and host_base(r.url) != base:
+            add("Enlace a entorno de pruebas", f"Enlace «{r.texto or 'sin texto'}» a {r.url}", r.raw)
+
+    sin_alt = [_nombre_archivo(urljoin(url, i.get("src") or i.get("data-src") or ""))
+               for i in soup.find_all("img") if i.get("alt") is None]
+    if sin_alt:
+        add("Accesibilidad: imágenes sin alt", f"Imágenes sin atributo alt: {_ejemplos(sin_alt)}")
+    vacios = [a["href"].strip() for a in soup.find_all("a", href=True)
+              if not texto_elemento(a) and not a.find("svg", attrs={"aria-label": True})]
+    if vacios:
+        add("Accesibilidad: enlaces sin texto", f"Enlaces sin texto ni aria-label: {_ejemplos(vacios)}")
+
+    for a in soup.find_all("a", href=True):
+        h = a["href"].strip()
+        valor = unquote(h.split(":", 1)[1].split("?")[0]).strip() if ":" in h else ""
+        if h.lower().startswith("mailto:") and not RE_EMAIL.fullmatch(valor):
+            add("Enlace tel:/mailto: mal formado", f"Correo no válido: {h}", h)
+        elif h.lower().startswith("tel:"):
+            digitos = re.sub(r"[\s\-().+/]", "", valor)
+            if not digitos.isdigit() or len(digitos) < 6:
+                add("Enlace tel:/mailto: mal formado", f"Teléfono no válido: {h}", h)
+
+    texto = texto_visible(soup)
+    relleno = [m.group(0) for m in RE_RELLENO.finditer(texto)]
+    if relleno:
+        add("Contenido de ejemplo o sin procesar", f"Aparece: {_ejemplos([f'«{r}»' for r in relleno])}")
+    anios = [int(y) for y in RE_COPYRIGHT.findall(texto)]
+    actual = time.localtime().tm_year
+    if anios and actual not in anios:
+        add("Pie: año de copyright desactualizado",
+            f"El pie dice © {max(anios)} y estamos en {actual}")
+    if segundos > SEGUNDOS_LENTA:
+        add("Rendimiento: página lenta", f"El servidor tardó {segundos:.1f} s en responder")
+    return out
+
+
+def enlaces_legales_que_faltan(recursos: list[Recurso]) -> list[str]:
+    textos = " ".join(f"{r.texto} {r.url}" for r in recursos if r.tag == "a").lower()
+    return [n for n, pat in LEGALES.items() if not re.search(pat, textos)]
+
+
+def revisar_sitio(inicio: str, sesion: requests.Session, verify: bool, timeout: float,
+                  recursos: list[Recurso]) -> list[Fallo]:
+    """Comprobaciones de la web entera: robots.txt, sitemap, https, 404 y páginas legales."""
+    out: list[Fallo] = []
+    p = urlparse(inicio)
+    raiz = f"{p.scheme}://{p.netloc}"
+
+    def get(url: str, **kw):
+        try:
+            return sesion.get(url, timeout=timeout, verify=verify, **kw)
+        except requests.exceptions.RequestException:
+            return None
+
+    r = get(raiz + "/robots.txt")
+    robots = r.text if r is not None and r.status_code == 200 else ""
+    # Grupo "User-agent: *" con "Disallow: /" a secas = toda la web bloqueada
+    grupo, bloquea = False, False
+    for linea in robots.splitlines():
+        linea = linea.split("#")[0].strip()
+        k, _, v = linea.partition(":")
+        k, v = k.strip().lower(), v.strip()
+        if k == "user-agent":
+            grupo = v == "*"
+        elif k == "disallow" and grupo and v == "/":
+            bloquea = True
+    if bloquea:
+        out.append(nuevo_fallo(raiz + "/robots.txt", "Indexación: robots.txt bloquea toda la web",
+                               "robots.txt tiene «User-agent: *» con «Disallow: /»"))
+    tiene_sitemap = "sitemap:" in robots.lower() or any(
+        (x := get(raiz + s)) is not None and x.status_code == 200
+        for s in ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml"))
+    if not tiene_sitemap:
+        out.append(nuevo_fallo(inicio, "SEO: no hay sitemap.xml",
+                               "No hay sitemap.xml ni sitemap declarado en robots.txt"))
+
+    r = get(f"{raiz}/qa-web-pagina-que-no-existe-{int(time.time())}")
+    if r is not None and r.status_code == 200:
+        out.append(nuevo_fallo(inicio, "SEO: página 404 devuelve 200",
+                               "Una dirección inexistente responde 200 en vez de 404"))
+
+    if p.scheme == "http":
+        out.append(nuevo_fallo(inicio, "Seguridad: la web no usa https", f"Se ha analizado {raiz}"))
+    else:
+        r = get(f"http://{p.netloc}/", allow_redirects=True)
+        if r is not None and r.url.startswith("http://"):
+            out.append(nuevo_fallo(inicio, "Seguridad: http no redirige a https",
+                                   f"http://{p.netloc}/ se queda en http"))
+
+    for falta in enlaces_legales_que_faltan(recursos):
+        out.append(nuevo_fallo(inicio, "Legal: falta página obligatoria",
+                               f"No hay ningún enlace a «{falta}» en las páginas analizadas"))
+    return out
+
+
+def agrupar(fallos: list[Fallo]) -> list[Fallo]:
+    """Une los fallos iguales (mismo tipo y detalle) de varias páginas en uno solo."""
+    grupos: dict[tuple, Fallo] = {}
+    for f in fallos:
+        g = grupos.get((f.tipo, f.detalle))
+        if g is None:
+            f.paginas = list(f.paginas or [f.pagina])
+            grupos[(f.tipo, f.detalle)] = f
+        else:
+            g.paginas += [p for p in (f.paginas or [f.pagina]) if p not in g.paginas]
+    return list(grupos.values())
+
+
+def duplicados(paginas: dict[str, dict]) -> list[Fallo]:
+    """Títulos y meta descriptions repetidos en varias páginas."""
+    out = []
+    for tipo, campo in (("SEO: título duplicado", "titulo"), ("SEO: descripción duplicada", "descripcion")):
+        por_valor: dict[str, list[str]] = {}
+        for url, d in paginas.items():
+            v = d[campo]
+            if v:
+                por_valor.setdefault(v, []).append(url)
+        for v, urls in por_valor.items():
+            if len(urls) > 1:
+                out.append(nuevo_fallo(urls[0], tipo, f"«{v[:90]}» en {len(urls)} páginas", urls))
+    return out
+
+
+def _titulo(soup: BeautifulSoup) -> str:
+    return soup.title.get_text(strip=True) if soup.title else ""
+
+
+def _descripcion(soup: BeautifulSoup) -> str:
+    d = soup.find("meta", attrs={"name": re.compile(r"^description$", re.I)})
+    return (d.get("content") or "").strip() if d else ""
+
+
+# ---------------------------------------------------------------------------
+# Comprobación de URLs
+# ---------------------------------------------------------------------------
+
+class Comprobador:
+    """Comprueba cada URL una sola vez (con caché) usando HEAD y GET de respaldo."""
+
+    def __init__(self, sesion: requests.Session, verify: bool, timeout: float,
+                 reintentos: int = 2):
+        self.reintentos = reintentos
+        self.sesion = sesion
+        self.verify = verify
+        self.timeout = timeout
+        self.cache: dict[str, tuple[int | None, str, str]] = {}
+        self.tamanos: dict[str, int] = {}   # Content-Length, para detectar imágenes pesadas
+
+    def _intento(self, url: str) -> tuple[int | None, str, str]:
+        """Devuelve (estado, error, url_final) en un único intento."""
+        try:
+            r = self.sesion.head(url, allow_redirects=True, timeout=self.timeout,
+                                 verify=self.verify)
+            if r.status_code in (403, 404, 405, 501) or r.status_code >= 500:
+                # Muchos servidores responden mal a HEAD: reintentamos con GET
+                r = self.sesion.get(url, allow_redirects=True, timeout=self.timeout,
+                                    verify=self.verify, stream=True)
+                r.close()
+            if (r.headers.get("Content-Length") or "").isdigit():
+                self.tamanos[url] = int(r.headers["Content-Length"])
+            return r.status_code, "", r.url
+        except requests.exceptions.SSLError as e:
+            return None, f"Error SSL: {str(e)[:80]}", url
+        except requests.exceptions.Timeout:
+            return None, "Timeout", url
+        except requests.exceptions.ConnectionError as e:
+            return None, f"No se pudo conectar: {str(e)[:80]}", url
+        except requests.exceptions.RequestException as e:
+            return None, f"Error: {str(e)[:80]}", url
+
+    def _una(self, url: str) -> tuple[int | None, str, str]:
+        """Como _intento, pero reintenta fallos transitorios (5xx, timeout, red)."""
+        res = self._intento(url)
+        for espera in range(1, self.reintentos + 1):
+            estado, error, _ = res
+            transitorio = (estado is None and not error.startswith("Error SSL"))                 or (estado is not None and estado >= 500)
+            if not transitorio:
+                break
+            time.sleep(espera * 1.5)
+            res = self._intento(url)
+        return res
+
+    def comprobar_todas(self, urls: list[str], hilos: int = 4):
+        pendientes = [u for u in set(urls) if u not in self.cache]
+        with ThreadPoolExecutor(max_workers=hilos) as pool:
+            for url, res in zip(pendientes, pool.map(self._una, pendientes)):
+                self.cache[url] = res
+
+
+# ---------------------------------------------------------------------------
+# Rastreo
+# ---------------------------------------------------------------------------
+
+ETIQUETAS = {"a": "enlace", "img": "imagen", "link": "CSS/icono", "script": "JS", "iframe": "iframe"}
+
+
+# Tope de seguridad del "todas las páginas": evita rastrear sin fin webs con URLs
+# infinitas (calendarios, filtros combinables...).
+LIMITE_PAGINAS = 5000
+
+
+def urls_de_sitemaps(inicio: str, sesion: requests.Session, verify: bool, timeout: float,
+                     log=print) -> list[str]:
+    """URLs de los sitemaps de la web (robots.txt, sitemap.xml, índices de sitemaps)."""
+    p = urlparse(inicio)
+    raiz = f"{p.scheme}://{p.netloc}"
+    pendientes = [raiz + s for s in ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")]
+    try:
+        r = sesion.get(raiz + "/robots.txt", timeout=timeout, verify=verify)
+        if r.status_code == 200:
+            pendientes = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", r.text) + pendientes
+    except requests.exceptions.RequestException:
+        pass
+    vistos, urls = set(), []
+    while pendientes and len(vistos) < 200:   # tope: índices con cientos de sitemaps
+        sm = pendientes.pop(0)
+        if sm in vistos:
+            continue
+        vistos.add(sm)
+        try:
+            r = sesion.get(sm, timeout=timeout, verify=verify)
+        except requests.exceptions.RequestException:
+            continue
+        if r.status_code != 200 or "<loc" not in r.text:
+            continue
+        locs = [unquote(x.strip()) for x in re.findall(r"<loc>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</loc>",
+                                                       r.text, re.S)]
+        if "<sitemapindex" in r.text:
+            pendientes += locs
+        else:
+            urls += locs
+    if urls:
+        log(f"  Sitemap: {len(urls)} URLs encontradas")
+    return urls
+
+
+def analizar_pagina(soup: BeautifulSoup, url: str, recursos: list[Recurso], base: str,
+                    segundos: float, x_robots: str) -> list[Fallo]:
+    """Todos los fallos que se ven mirando solo esta página."""
+    fallos = []
+    err = buscar_error_servidor(texto_visible(soup))
+    if err:
+        fallos.append(Fallo(url, TIPO_ERROR_SERVIDOR, f"La página muestra «{err}»",
+                            usuario=USUARIO_ERROR_SERVIDOR))
+    fallos += [Fallo(url, "Lorem ipsum", frag) for frag in buscar_lorem(soup)]
+    fallos += [Fallo(url, tipo, detalle) for tipo, detalle in revisar_encabezados(soup)]
+    return fallos + revisar_pagina(soup, url, recursos, base, segundos, x_robots)
+
+
+def rastrear(inicio: str, max_paginas: int | None, delay: float, sesion: requests.Session,
+             verify: bool, timeout: float, log=print):
+    """Recorre la web (todas sus páginas si max_paginas es None) y analiza cada página al
+    descargarla; solo se guardan los resultados, no el HTML, para que quepan miles."""
+    base = host_base(inicio)
+    limite = min(max_paginas or LIMITE_PAGINAS, LIMITE_PAGINAS)
+    cola = deque([normalizar(inicio)])
+    vistas = {clave_url(inicio)}
+    paginas: dict[str, dict] = {}
+    fallos_carga: list[Fallo] = []
+
+    del_sitemap = set()
+    for u in urls_de_sitemaps(inicio, sesion, verify, timeout, log):
+        if es_interna(u, base) and not tiene_ext_no_html(u) and clave_url(u) not in vistas:
+            vistas.add(clave_url(u))
+            del_sitemap.add(normalizar(u))
+            cola.append(normalizar(u))
+
+    while cola and len(paginas) < limite:
+        url = cola.popleft()
+        try:
+            r = sesion.get(url, timeout=timeout, verify=verify)
+        except requests.exceptions.RequestException as e:
+            fallos_carga.append(Fallo(url, "URL rota", f"No se pudo cargar: {str(e)[:100]}"))
+            continue
+
+        if r.status_code >= 400:
+            # Las páginas internas con error también salen en la comprobación de
+            # enlaces; la de inicio y las del sitemap se registran aquí.
+            if url == normalizar(inicio):
+                fallos_carga.append(Fallo(url, "URL rota",
+                                          f"La página de inicio responde HTTP {r.status_code}"))
+            elif url in del_sitemap:
+                fallos_carga.append(nuevo_fallo(url, "SEO: URL del sitemap con error",
+                                                f"{url} está en el sitemap y responde HTTP {r.status_code}"))
+            continue
+        if "html" not in r.headers.get("Content-Type", "").lower():
+            continue
+
+        final = normalizar(r.url)
+        if final in paginas:   # redirección a una página que ya analizamos
+            continue
+        url = final
+
+        r.encoding = r.apparent_encoding if r.encoding in (None, "ISO-8859-1") else r.encoding
+        soup = BeautifulSoup(r.text, "lxml")
+        recursos = extraer_recursos(soup, r.url)
+        segundos = r.elapsed.total_seconds()
+        paginas[url] = {"recursos": recursos, "titulo": _titulo(soup), "descripcion": _descripcion(soup),
+                        "fallos": analizar_pagina(soup, url, recursos, base, segundos,
+                                                  r.headers.get("X-Robots-Tag", ""))}
+        log(f"  [{len(paginas):>3}] {url}  (en cola: {len(cola)})")
+
+        for rec in recursos:
+            if (rec.tag == "a" and es_interna(rec.url, base)
+                    and not tiene_ext_no_html(rec.url) and clave_url(rec.url) not in vistas):
+                vistas.add(clave_url(rec.url))
+                cola.append(rec.url)
+        time.sleep(delay)
+
+    return paginas, fallos_carga, base, bool(cola)
+
+
+# ---------------------------------------------------------------------------
+# Informe
+# ---------------------------------------------------------------------------
+
+CATEGORIAS = [
+    "Páginas internas (enlaces <a>)",
+    "Archivos internos enlazados (imágenes, PDF...)",
+    "Imágenes (<img>)",
+    "CSS e iconos",
+    "Scripts JS",
+    "Externas (otros dominios)",
+]
+
+
+def desglosar(recursos: list[Recurso], base: str) -> dict[str, int]:
+    """Cuenta las URLs distintas por tipo; cada URL cuenta una sola vez."""
+    tags: dict[str, set[str]] = {}
+    for r in recursos:
+        tags.setdefault(r.url, set()).add(r.tag)
+    cuenta = {c: 0 for c in CATEGORIAS}
+    for url, t in tags.items():
+        if not es_interna(url, base):
+            cat = CATEGORIAS[5]
+        elif "img" in t:
+            cat = CATEGORIAS[2]
+        elif "script" in t:
+            cat = CATEGORIAS[4]
+        elif "link" in t:
+            cat = CATEGORIAS[3]
+        elif tiene_ext_no_html(url):
+            cat = CATEGORIAS[1]
+        else:
+            cat = CATEGORIAS[0]
+        cuenta[cat] += 1
+    return cuenta
+
+
+def _que_pasa(motivo: str) -> str:
+    m = motivo.lower()
+    if "404" in m:
+        return "una página que no existe (error 404)"
+    if any(c in m for c in ("500", "502", "503")):
+        return "un error del servidor (error 5xx)"
+    if "http 4" in m:
+        return "una página de error (" + motivo + ")"
+    if "ssl" in m:
+        return "un aviso de seguridad del navegador (certificado no válido)"
+    if "timeout" in m:
+        return "una página que no llega a cargar"
+    return "una página que no carga"
+
+
+def describir_usuario(etiquetas: set, motivo: str, ejemplos: list) -> str:
+    """Frase en lenguaje de usuario: dónde está, qué toca y qué ve."""
+    zonas = sorted({z for _, z in ejemplos})
+    donde = " y ".join(zonas) if zonas else "la página"
+    textos = [t for t, _ in ejemplos if t]
+    nombre = f"«{textos[0]}»" if textos else "(sin texto)"
+    if "enlace" in etiquetas:
+        return (f"En {donde}, al hacer clic en el enlace {nombre} el usuario llega a "
+                f"{_que_pasa(motivo)}.")
+    if "imagen" in etiquetas:
+        return f"En {donde}, una imagen no se muestra (aparece un hueco o un icono roto)."
+    if "CSS/icono" in etiquetas:
+        return f"En {donde}, falta una hoja de estilos o icono: la página puede verse sin formato."
+    if "JS" in etiquetas:
+        return f"En {donde}, no carga un script: alguna función de la página puede no responder."
+    if "iframe" in etiquetas:
+        return f"En {donde}, no carga un contenido incrustado (vídeo, mapa o formulario): se ve un hueco."
+    return ""
+
+
+USUARIO_ENCABEZADOS = {
+    "Encabezados: falta h1": "No se nota al navegar, pero la página no tiene título principal: "
+                             "afecta al posicionamiento (SEO) y a los lectores de pantalla.",
+    "Encabezados: h1 duplicado": "No se aprecia al navegar; para Google y los lectores de pantalla "
+                                 "hay dos títulos principales y se confunde de qué trata la página.",
+    "Encabezados: salto de nivel": "No se aprecia al navegar; la estructura de títulos salta "
+                                   "niveles y dificulta el SEO y la accesibilidad.",
+    "Encabezados: vacío": "Hay un título sin texto: no se ve, pero los lectores de pantalla lo "
+                          "anuncian vacío y ensucia la estructura de la página.",
+}
+
+
+USUARIO_ERROR_SERVIDOR = ("En lugar del contenido, el usuario ve un mensaje de error del servidor "
+                          "(base de datos caída, error de PHP o servidor saturado).")
+
+
+TIPOS_SITIO = {"Indexación: robots.txt bloquea toda la web", "SEO: no hay sitemap.xml",
+               "SEO: página 404 devuelve 200", "Seguridad: la web no usa https",
+               "Seguridad: http no redirige a https"}
+
+
+def _cargar(sesion: requests.Session, url: str, verify: bool, timeout: float):
+    r = sesion.get(url, timeout=timeout, verify=verify)
+    r.encoding = r.apparent_encoding if r.encoding in (None, "ISO-8859-1") else r.encoding
+    return r, BeautifulSoup(r.text, "lxml")
+
+
+class Recomprobacion:
+    """Lo que comparten varias recomprobaciones seguidas: la sesión, las páginas ya
+    descargadas (cada una se pide una sola vez) y las URLs ya comprobadas."""
+
+    def __init__(self, inseguro: bool = False, timeout: float = 15.0, hilos: int = 4):
+        self.sesion = requests.Session()
+        self.sesion.headers["User-Agent"] = NAVEGADOR
+        self.verify, self.timeout, self.hilos = not inseguro, timeout, hilos
+        self.comp = Comprobador(self.sesion, self.verify, timeout, reintentos=1)
+        self.paginas: dict[str, dict | Exception] = {}   # url -> análisis de la página, o el error al cargarla
+
+    def _una(self, url: str):
+        """Descarga y analiza la página una sola vez; cada fallo luego solo filtra el resultado."""
+        try:
+            r, soup = _cargar(self.sesion, url, self.verify, self.timeout)
+        except requests.exceptions.RequestException as e:
+            return url, e
+        recursos = extraer_recursos(soup, r.url)
+        return url, {"r": r, "soup": soup, "recursos": recursos,
+                     "error": buscar_error_servidor(texto_visible(soup)),
+                     "lorem": bool(buscar_lorem(soup)), "encabezados": revisar_encabezados(soup),
+                     "fallos": revisar_pagina(soup, r.url, recursos, host_base(url),
+                                              r.elapsed.total_seconds(), r.headers.get("X-Robots-Tag", ""))}
+
+    def precargar(self, urls) -> None:
+        """Descarga en paralelo las páginas que falten (pocas a la vez, para no saturar la web)."""
+        pendientes = [u for u in dict.fromkeys(urls) if u not in self.paginas]
+        with ThreadPoolExecutor(max_workers=self.hilos) as pool:
+            for url, res in pool.map(self._una, pendientes):
+                self.paginas[url] = res
+
+
+def recomprobar_varios(fallos: list[dict], inseguro: bool = False, timeout: float = 15.0) -> list[dict]:
+    """Recomprueba varios fallos ({"tipo","detalle","raw","paginas"}) descargando cada página
+    una sola vez para todos. Devuelve un resultado por fallo, en el mismo orden."""
+    rc = Recomprobacion(inseguro, timeout)
+    rc.precargar(p for f in fallos if f["tipo"] not in TIPOS_SITIO for p in f["paginas"])
+    return [recomprobar(f["tipo"], f["detalle"], f.get("raw", ""), f["paginas"], rc=rc) for f in fallos]
+
+
+def recomprobar(tipo: str, detalle: str, raw: str, paginas: list[str], inseguro: bool = False,
+                timeout: float = 15.0, rc: Recomprobacion | None = None) -> dict:
+    """Vuelve a mirar un único fallo solo en sus páginas. Devuelve
+    {"corregido": bool, "siguen": [páginas donde sigue], "motivos": [...]}."""
+    rc = rc or Recomprobacion(inseguro, timeout)
+    sesion, verify, timeout, comp = rc.sesion, rc.verify, rc.timeout, rc.comp
+    siguen, motivos = [], []
+
+    def sigue(p: str, motivo: str):
+        siguen.append(p)
+        motivos.append(motivo)
+
+    def resultado() -> dict:
+        return {"corregido": not siguen, "siguen": siguen, "motivos": motivos}
+
+    if tipo in TIPOS_SITIO:
+        for f in revisar_sitio(paginas[0], sesion, verify, timeout, []):
+            if f.tipo == tipo:
+                sigue(paginas[0], f.detalle)
+        return resultado()
+
+    cargadas = {}
+    rc.precargar(paginas)
+    for p in paginas:
+        if isinstance(rc.paginas[p], Exception):
+            sigue(p, f"La página no carga: {str(rc.paginas[p])[:80]}")
+            continue
+        pag = rc.paginas[p]
+        r, soup, error = pag["r"], pag["soup"], pag["error"]
+        if tipo == TIPO_ERROR_SERVIDOR:
+            if error or r.status_code >= 400:
+                sigue(p, error or f"HTTP {r.status_code}")
+            continue
+        if r.status_code >= 400 or error:
+            # sin la página no se puede saber si el fallo concreto está arreglado
+            sigue(p, f"La página no se puede revisar ahora: {error or f'HTTP {r.status_code}'}")
+            continue
+        cargadas[p] = pag
+
+    if tipo in ("SEO: título duplicado", "SEO: descripción duplicada"):
+        sacar = _titulo if tipo == "SEO: título duplicado" else _descripcion
+        valores = {p: sacar(pag["soup"]) for p, pag in cargadas.items()}
+        for p, v in valores.items():
+            if v and list(valores.values()).count(v) > 1:
+                sigue(p, f"Sigue repetido: «{v[:60]}»")
+        return resultado()
+
+    if raw and tipo in ("URL rota", "URL dudosa", "Enlace interno con redirección",
+                        "Rendimiento: imagen muy pesada"):
+        # una ruta relativa apunta a una URL distinta en cada página: todas en paralelo de golpe
+        comp.comprobar_todas([x.url for pag in cargadas.values() for x in pag["recursos"] if x.raw == raw],
+                             rc.hilos)
+    for p, pag in cargadas.items():
+        recursos = pag["recursos"]
+        recs = [x for x in recursos if x.raw == raw] if raw else []
+        if tipo in ("URL rota", "URL dudosa", "Enlace interno con redirección",
+                    "Rendimiento: imagen muy pesada"):
+            if not recs:
+                continue   # el enlace/imagen ya no está en la página
+            comp.comprobar_todas([recs[0].url], 1)
+            estado, err, final = comp.cache[recs[0].url]
+            if tipo == "Enlace interno con redirección":
+                if estado is not None and estado < 400 and clave_url(final) != clave_url(recs[0].url):
+                    sigue(p, f"Sigue redirigiendo a {final}")
+            elif tipo == "Rendimiento: imagen muy pesada":
+                if comp.tamanos.get(recs[0].url, 0) > BYTES_IMAGEN_PESADA:
+                    sigue(p, f"Sigue pesando {comp.tamanos[recs[0].url] / 1048576:.1f} MB")
+            elif estado is None or estado >= 400:
+                sigue(p, err or f"HTTP {estado}")
+        elif tipo == "Lorem ipsum":
+            if pag["lorem"]:
+                sigue(p, "Sigue habiendo texto lorem ipsum")
+        elif tipo.startswith("Encabezados"):
+            iguales = [d for t, d in pag["encabezados"]
+                       if t == tipo and (tipo != "Encabezados: salto de nivel" or d == detalle)]
+            if iguales:
+                sigue(p, iguales[0])
+        elif tipo == "Legal: falta página obligatoria":
+            if any(f"«{n}»" in detalle for n in enlaces_legales_que_faltan(recursos)):
+                sigue(p, detalle)
+        else:   # comprobaciones de una página (SEO, accesibilidad, contenido mixto...)
+            quedan = [f for f in pag["fallos"] if f.tipo == tipo and (not raw or f.raw == raw)]
+            if quedan:
+                sigue(p, quedan[0].detalle)
+    return resultado()
+
+
+def _linea(x: Fallo) -> str:
+    if len(x.paginas) <= 1:
+        l = f"- `{x.pagina}` -> {x.detalle}"
+    else:
+        ej = ", ".join(f"`{p}`" for p in x.paginas[:3])
+        resto = f" y {len(x.paginas) - 3} más" if len(x.paginas) > 3 else ""
+        l = f"- {x.detalle}\n  aparece en **{len(x.paginas)} páginas**: {ej}{resto}"
+    if x.usuario:
+        l += f"\n  **Qué ve el usuario:** {x.usuario}"
+    return l
+
+
+def generar_informe(fallos: list[Fallo], dudosos: list[Fallo], url: str, n_paginas: int,
+                    n_urls: int, truncado: bool, salida: Path,
+                    desglose: dict[str, int] | None = None, avisos: list[Fallo] | None = None) -> str:
+    avisos = avisos or []
+    salida.mkdir(parents=True, exist_ok=True)
+
+    with open(salida / "fallos.csv", "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["pagina", "tipo", "detalle", "que_ve_el_usuario", "n_paginas"])
+        for x in fallos + dudosos + avisos:
+            lista = x.paginas or [x.pagina]
+            w.writerow([" | ".join(lista), x.tipo, x.detalle,
+                        x.usuario or USUARIO_ENCABEZADOS.get(x.tipo, ""), len(lista)])
+
+    por_tipo: dict[str, list[Fallo]] = {}
+    for x in fallos:
+        por_tipo.setdefault(x.tipo, []).append(x)
+
+    lineas = [f"# Informe QA - {url}", "",
+              f"- Páginas analizadas: **{n_paginas}**",
+              f"- URLs distintas comprobadas: **{n_urls}**",
+              f"- Fallos graves: **{len(fallos)}**  |  Avisos (a tener en cuenta): **{len(avisos)}**"
+              f"  |  Dudosos (probable bloqueo de bots): **{len(dudosos)}**"]
+    if desglose:
+        lineas.append("")
+        lineas += ["### URLs comprobadas, por tipo", "", "| Tipo | URLs |", "|---|---:|"]
+        lineas += [f"| {c} | {n} |" for c, n in desglose.items() if n]
+        lineas.append(f"| **Total** | **{sum(desglose.values())}** |")
+        lineas.append("")
+    if truncado:
+        lineas.append("- AVISO: se alcanzó el límite de páginas; quedan páginas sin analizar.")
+    lineas.append("")
+
+    for tipo in sorted(por_tipo):
+        items = por_tipo[tipo]
+        lineas += [f"## {tipo} ({len(items)})", ""]
+        if tipo in USUARIO_ENCABEZADOS:
+            lineas += [f"_Qué ve el usuario:_ {USUARIO_ENCABEZADOS[tipo]}", ""]
+        for x in items:
+            lineas.append(_linea(x))
+        lineas.append("")
+
+    if avisos:
+        lineas += [f"# Avisos - a tener en cuenta ({len(avisos)})", ""]
+        por_tipo_a: dict[str, list[Fallo]] = {}
+        for x in avisos:
+            por_tipo_a.setdefault(x.tipo, []).append(x)
+        for tipo in sorted(por_tipo_a):
+            lineas += [f"## {tipo} ({len(por_tipo_a[tipo])})", ""]
+            lineas += [_linea(x) for x in por_tipo_a[tipo]]
+            lineas.append("")
+
+    if dudosos:
+        lineas += [f"## Dudosos - revisar a mano ({len(dudosos)})", ""]
+        for x in dudosos:
+            lineas.append(_linea(x))
+        lineas.append("")
+
+    if not fallos:
+        lineas.append("Sin fallos detectados.")
+
+    texto = "\n".join(lineas)
+    (salida / "informe.md").write_text(texto, encoding="utf-8")
+    return texto
+
+
+def resumen_corto(fallos: list[Fallo], dudosos: list[Fallo], n_paginas: int,
+                  n_urls: int, salida: Path, desglose: dict[str, int] | None = None,
+                  avisos: list[Fallo] | None = None) -> str:
+    avisos = avisos or []
+    cuenta: dict[str, int] = {}
+    for x in fallos + avisos:
+        cuenta[x.tipo] = cuenta.get(x.tipo, 0) + 1
+    l = [f"RESUMEN: {n_paginas} páginas, {n_urls} URLs comprobadas, "
+         f"{len(fallos)} fallos graves, {len(avisos)} avisos, {len(dudosos)} dudosos"]
+    for tipo, n in sorted(cuenta.items(), key=lambda kv: -kv[1]):
+        l.append(f"  {n:>4}  {tipo}")
+    if desglose:
+        l.append("URLs comprobadas por tipo:")
+        l += [f"  {n:>4}  {c}" for c, n in desglose.items() if n]
+    l.append(f"Informe: {salida / 'informe.md'}")
+    l.append(f"CSV:     {salida / 'fallos.csv'}")
+    return "\n".join(l)
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="QA de una web: lorem ipsum, URLs rotas, encabezados.")
+    ap.add_argument("url", help="URL de inicio (normalmente la home)")
+    ap.add_argument("--max-paginas", type=int, default=None,
+                    help=f"Por defecto todas (tope de seguridad: {LIMITE_PAGINAS})")
+    ap.add_argument("--delay", type=float, default=0.3, help="Segundos entre páginas")
+    ap.add_argument("--timeout", type=float, default=15.0)
+    ap.add_argument("--inseguro", action="store_true",
+                    help="No verificar el certificado TLS (webs con certificado autofirmado)")
+    ap.add_argument("--salida", default="./resultados", help="Carpeta del informe")
+    ap.add_argument("--hilos", type=int, default=4,
+                    help="Comprobaciones de URL en paralelo (bájalo si el servidor se satura)")
+    ap.add_argument("--sin-externas", action="store_true",
+                    help="No comprobar enlaces a otros dominios")
+    args = ap.parse_args()
+
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    res = analizar(args.url, args.max_paginas, args.delay, args.timeout, args.inseguro,
+                   Path(args.salida), args.hilos, args.sin_externas,
+                   log=lambda m: print(m, flush=True))
+    return 0 if res else 1
+
+
+def analizar(url_inicio: str, max_paginas: int | None = None, delay: float = 0.3,
+             timeout: float = 15.0, inseguro: bool = False, salida: Path = Path("./resultados"),
+             hilos: int = 4, sin_externas: bool = False, log=print) -> dict | None:
+    """Rastrea y comprueba la web; escribe informe.md y fallos.csv. None si no se pudo."""
+    verify = not inseguro
+    if not verify:
+        import urllib3
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+    sesion = requests.Session()
+    sesion.headers["User-Agent"] = NAVEGADOR
+
+    log(f"Rastreando {url_inicio} ({f'máx. {max_paginas}' if max_paginas else 'todas las'} páginas)...")
+    paginas, fallos, base, truncado = rastrear(
+        url_inicio, max_paginas, delay, sesion, verify, timeout, log)
+
+    if not paginas:
+        motivo = "; ".join(f.detalle for f in fallos) or "sin detalle"
+        log(f"No se pudo analizar la web: {motivo}")
+        log("Revisa la URL, prueba --inseguro si el certificado es autofirmado, "
+            "o comprueba que el sitio no esté bloqueando peticiones automáticas.")
+        return None
+
+    # Fallos de cada página (ya calculados durante el rastreo) y de la web entera
+    extra = [f for d in paginas.values() for f in d["fallos"]]
+    log("Revisando robots.txt, sitemap, https, página 404 y páginas legales...")
+    extra += revisar_sitio(url_inicio, sesion, verify, timeout,
+                           [r for d in paginas.values() for r in d["recursos"]])
+    fallos += agrupar(extra) + duplicados(paginas)
+
+    # 2) URLs: una sola comprobación por URL distinta
+    todos = [r for d in paginas.values() for r in d["recursos"]]
+    if sin_externas:
+        todos = [r for r in todos if es_interna(r.url, base)]
+    # /x y /x/ son la misma URL: se comprueba un solo representante
+    rep: dict[str, str] = {}
+    for r in todos:
+        rep.setdefault(clave_url(r.url), r.url)
+    for r in todos:
+        r.url = rep[clave_url(r.url)]
+    urls_unicas = sorted(set(rep.values()))
+    desglose = desglosar(todos, base)
+    log(f"Comprobando {len(urls_unicas)} URLs distintas...")
+    comp = Comprobador(sesion, verify, timeout)
+    # Las páginas que el rastreo ya cargó bien no hace falta volver a pedirlas
+    for u in paginas:
+        comp.cache[rep.get(clave_url(u), u)] = (200, "", u)
+    comp.comprobar_todas(urls_unicas, hilos)
+
+    # Un fallo por URL destino (aunque aparezca en muchas páginas), con su lista de páginas
+    grupos: dict[str, dict] = {}
+    for r in todos:
+        estado, error, _final = comp.cache[r.url]
+        if estado is None:
+            clase, motivo = "URL rota", error
+        elif estado in ESTADOS_DUDOSOS and not es_interna(r.url, base):
+            clase, motivo = "URL dudosa", f"HTTP {estado}"
+        elif estado >= 400:
+            clase, motivo = "URL rota", f"HTTP {estado}"
+        else:
+            continue
+        etiqueta = ETIQUETAS[r.tag]
+        # Un href relativo (sin "/" inicial ni esquema) se resuelve distinto en cada
+        # página: se agrupa por cómo está escrito, no por la URL resultante.
+        relativo = bool(r.raw) and not r.raw.startswith(("/", "//")) and "://" not in r.raw
+        clave = f"relativo:{r.raw}" if relativo else r.url
+        g = grupos.setdefault(clave, {"clase": clase, "motivo": motivo, "etiquetas": set(),
+                                      "origenes": [], "url": r.url, "raw": r.raw,
+                                      "relativo": relativo, "ejemplos": []})
+        g["etiquetas"].add(etiqueta)
+        if (r.texto, r.zona) not in g["ejemplos"]:
+            g["ejemplos"].append((r.texto, r.zona))
+        if r.origen not in g["origenes"]:
+            g["origenes"].append(r.origen)
+
+    dudosos: list[Fallo] = []
+    for g in grupos.values():
+        et = "/".join(sorted(g["etiquetas"]))
+        if g["relativo"]:
+            pista = ""
+            if re.match(r"^[\w-]+(\.[\w-]+)+/", g["raw"]):
+                pista = " (parece un dominio sin https:// delante)"
+            desc = f"{et} con ruta relativa `{g['raw'][:120]}`{pista} -> {g['motivo']}"
+        else:
+            desc = f"{et} {g['url']} -> {g['motivo']}"
+        f = Fallo(g["origenes"][0], g["clase"], desc, g["origenes"],
+                  describir_usuario(g["etiquetas"], g["motivo"], g["ejemplos"]), g["raw"])
+        (dudosos if g["clase"] == "URL dudosa" else fallos).append(f)
+
+    # Enlaces internos que funcionan pero pasan por una redirección, e imágenes pesadas
+    otros: dict[tuple, Fallo] = {}
+    for r in todos:
+        estado, _e, final = comp.cache[r.url]
+        if estado is None or estado >= 400:
+            continue
+        if (r.tag == "a" and es_interna(r.url, base) and clave_url(final) != clave_url(r.url)
+                and not tiene_ext_no_html(r.url)):
+            k = ("Enlace interno con redirección", r.url)
+            det = f"{r.url} redirige a {final}"
+        elif r.tag == "img" and comp.tamanos.get(r.url, 0) > BYTES_IMAGEN_PESADA:
+            k = ("Rendimiento: imagen muy pesada", r.url)
+            det = f"{r.url} pesa {comp.tamanos[r.url] / 1048576:.1f} MB"
+        else:
+            continue
+        f = otros.setdefault(k, nuevo_fallo(r.origen, k[0], det, [], r.raw))
+        if r.origen not in f.paginas:
+            f.paginas.append(r.origen)
+    fallos += otros.values()
+    avisos = [f for f in fallos if f.gravedad == AVISO]
+    fallos = [f for f in fallos if f.gravedad != AVISO]
+
+    generar_informe(fallos, dudosos, url_inicio, len(paginas), len(urls_unicas), truncado,
+                    salida, desglose, avisos)
+    log("")
+    log(resumen_corto(fallos, dudosos, len(paginas), len(urls_unicas), salida, desglose, avisos))
+    return {"fallos": fallos, "dudosos": dudosos, "avisos": avisos, "n_paginas": len(paginas),
+            "n_urls": len(urls_unicas), "truncado": truncado, "desglose": desglose,
+            "salida": salida}
+
+
+if __name__ == "__main__":
+    sys.exit(main())

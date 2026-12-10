@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QA Web</title>
+<style>
+:root{
+  --bg:#f3f4f8;--panel:#fff;--txt:#0f172a;--sub:#64748b;--borde:#e2e8f0;--suave:#f8fafc;
+  --azul:#4f46e5;--azul2:#eef2ff;--rojo:#dc2626;--rojo2:#fef2f2;--ambar:#b45309;--ambar2:#fffbeb;
+  --verde:#15803d;--verde2:#f0fdf4;--oscuro:#0f172a;--radio:14px;--sombra:0 1px 2px rgba(15,23,42,.06),0 4px 16px rgba(15,23,42,.05)
+}
+*{box-sizing:border-box}
+body{margin:0;font:14.5px/1.55 "Segoe UI",system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--txt)}
+button{font:inherit}
+a{color:var(--azul)}
+/* minmax(0,1fr): sin él, el contenido ancho (capturas, tablas) desborda la columna */
+.app{display:grid;grid-template-columns:clamp(230px,19vw,290px) minmax(0,1fr);min-height:100vh}
+
+/* --- barra lateral --- */
+aside{background:var(--oscuro);color:#cbd5e1;padding:20px 14px;display:flex;flex-direction:column;gap:14px;position:sticky;top:0;height:100vh;overflow:auto}
+.logo{display:flex;align-items:center;gap:10px;color:#fff;font-weight:700;font-size:18px;padding:0 6px}.logo b{font-weight:700}
+.logo i{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#6366f1,#22d3ee);display:grid;place-items:center;font-style:normal;font-size:17px}
+.nuevo{background:#6366f1;color:#fff;border:0;border-radius:10px;padding:10px;cursor:pointer;font-weight:600}
+.nuevo:hover{background:#4f46e5}
+.tit-lat{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#64748b;padding:0 6px;margin-top:6px}
+.hist{display:flex;flex-direction:column;gap:4px}
+.hi{display:grid;grid-template-columns:32px 1fr auto;gap:10px;align-items:center;padding:9px 8px;border-radius:10px;cursor:pointer;border:1px solid transparent}
+.hi:hover{background:#1e293b}.hi.on{background:#1e293b;border-color:#334155}
+.hi .ini{width:32px;height:32px;border-radius:8px;background:#334155;color:#fff;display:grid;place-items:center;font-weight:700;text-transform:uppercase}
+.hi .h{color:#f1f5f9;font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hi .f{font-size:12px;color:#94a3b8}
+.hi .bs{display:flex;gap:4px;margin-top:2px}
+.mini{font-size:11px;font-weight:700;border-radius:999px;padding:0 7px;line-height:18px;white-space:nowrap}
+.hi .f{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hi .bs{flex-wrap:wrap}
+.mini.r{background:#7f1d1d;color:#fecaca}.mini.v{background:#14532d;color:#bbf7d0}.mini.a{background:#78350f;color:#fde68a}.mini.b{background:#1e3a8a;color:#bfdbfe}
+.hi .re{background:none;border:0;color:#94a3b8;cursor:pointer;font-size:16px;border-radius:6px;padding:2px 6px}
+.hi .re:hover{background:#334155;color:#fff}
+.hi .acc{display:flex;flex-direction:column;gap:2px}
+.hi .del:hover{background:#7f1d1d;color:#fecaca}
+.hi .del.confirmar{background:#dc2626;color:#fff;font-size:11px;font-weight:700;padding:3px 6px;white-space:nowrap}
+.vacio-lat{font-size:13px;color:#64748b;padding:8px 6px}
+
+/* --- principal --- */
+main{padding:clamp(14px,2.4vw,34px) clamp(12px,2.6vw,40px) 60px;max-width:1640px;width:100%;min-width:0;margin:0 auto}
+.panel{background:var(--panel);border:1px solid var(--borde);border-radius:var(--radio);box-shadow:var(--sombra);padding:22px}
+h1{font-size:clamp(20px,2.2vw,28px);margin:0;letter-spacing:-.01em;word-break:break-word}h2{font-size:17px;margin:0 0 14px}
+.sub{color:var(--sub)}
+.btn{border:0;border-radius:10px;padding:10px 16px;cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:7px;text-decoration:none;white-space:nowrap}
+.btn.p{background:var(--azul);color:#fff}.btn.p:hover{background:#4338ca}
+.btn.s{background:#fff;color:var(--txt);border:1px solid var(--borde)}.btn.s:hover{background:var(--suave)}
+.btn.chico{padding:6px 11px;font-size:13px;border-radius:8px}
+.btn:disabled{opacity:.5;cursor:default}
+
+/* formulario */
+.hero{padding:34px}
+.hero h1{font-size:clamp(22px,2.6vw,32px)}
+.campo{display:flex;gap:10px;margin-top:20px}
+.campo input{flex:1;padding:14px 16px;font-size:16px;border:1.5px solid var(--borde);border-radius:12px;outline:none}
+.campo input:focus{border-color:var(--azul);box-shadow:0 0 0 4px var(--azul2)}
+.campo .btn{padding:0 24px;font-size:15px}
+.opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.opt{display:flex;align-items:center;gap:7px;background:var(--suave);border:1px solid var(--borde);border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer;user-select:none}
+.opt input[type=number]{width:62px;border:1px solid var(--borde);border-radius:6px;padding:2px 6px}
+.ayuda{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:26px}
+.ayuda div{background:var(--suave);border-radius:12px;padding:14px;font-size:13px;color:var(--sub)}
+.ayuda b{display:block;color:var(--txt);font-size:14px;margin-bottom:2px}
+
+/* progreso */
+.pasos{display:flex;gap:0;margin:18px 0 10px}
+.pa{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px;color:var(--sub);position:relative}
+.pa:not(:last-child)::after{content:"";position:absolute;top:15px;left:calc(50% + 20px);right:calc(-50% + 20px);height:2px;background:var(--borde)}
+.pa.hecho:not(:last-child)::after{background:var(--azul)}
+.pa .c{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--suave);border:2px solid var(--borde);font-weight:700}
+.pa.hecho .c{background:var(--azul);border-color:var(--azul);color:#fff}
+.pa.act .c{border-color:var(--azul);color:var(--azul);animation:lat 1.2s infinite}
+.pa.act{color:var(--txt);font-weight:600}
+@keyframes lat{50%{box-shadow:0 0 0 7px var(--azul2)}}
+.contador{font-size:32px;font-weight:800;font-variant-numeric:tabular-nums}
+pre.log{background:#0b1220;color:#cbd5e1;font:12px/1.55 ui-monospace,Consolas,monospace;border-radius:10px;padding:12px;max-height:220px;overflow:auto;white-space:pre-wrap;margin:8px 0 0}
+details>summary{cursor:pointer;color:var(--sub);font-size:13px}
+
+/* análisis */
+.cab{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.cab .url{font-size:13px;word-break:break-all}
+.acciones{display:flex;gap:8px;flex-wrap:wrap}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:18px}
+.kpi{background:var(--panel);border:1px solid var(--borde);border-radius:12px;padding:14px 16px;box-shadow:var(--sombra)}
+.kpi .n{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.2}
+.kpi .l{font-size:12.5px;color:var(--sub)}
+.kpi.r .n{color:var(--rojo)}.kpi.v .n{color:var(--verde)}.kpi.a .n{color:var(--ambar)}
+.aviso{border-radius:12px;padding:12px 14px;margin-top:14px;font-size:13.5px;display:flex;gap:10px;align-items:flex-start}
+.aviso.a{background:var(--ambar2);border:1px solid #fde68a}.aviso.i{background:var(--azul2);border:1px solid #c7d2fe}
+.tabs{display:flex;gap:4px;margin:26px 0 14px;border-bottom:1px solid var(--borde);overflow-x:auto;scrollbar-width:none}
+.tab{white-space:nowrap}
+#bres{overflow-x:auto}
+.tab{background:none;border:0;padding:10px 16px;cursor:pointer;color:var(--sub);font-weight:600;border-bottom:2.5px solid transparent;margin-bottom:-1px}
+.tab.on{color:var(--azul);border-color:var(--azul)}
+.tab .cn{background:var(--suave);border:1px solid var(--borde);border-radius:999px;font-size:11.5px;padding:0 7px;margin-left:4px}
+
+/* recorrido */
+.tour{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:22px}
+.shot{position:relative;border-radius:12px;overflow:hidden;border:1px solid var(--borde);background:var(--suave)}
+.shot img{width:100%;display:block}
+.shot .sin{aspect-ratio:16/10;display:grid;place-items:center;color:var(--sub)}
+.tipo-t{display:flex;align-items:center;gap:8px;font-size:19px;font-weight:700;margin:4px 0 10px}
+.ve{background:var(--suave);border-left:3px solid var(--azul);border-radius:0 10px 10px 0;padding:10px 12px;margin-bottom:10px}
+.det{font-size:13px;color:var(--sub);word-break:break-word}
+.tira{display:flex;gap:8px;overflow-x:auto;margin-top:16px;padding-bottom:4px}
+.tira button{flex:0 0 120px;border:2px solid transparent;border-radius:8px;padding:0;cursor:pointer;background:var(--suave);overflow:hidden;position:relative}
+.tira button.on{border-color:var(--azul)}
+.tira img{width:100%;display:block;aspect-ratio:16/10;object-fit:cover}
+.tira span{position:absolute;left:4px;top:4px;background:rgba(15,23,42,.8);color:#fff;font-size:11px;border-radius:4px;padding:0 5px}
+.tira .ok-b{position:absolute;right:4px;top:4px;font-size:12px}
+
+/* fallos */
+.barra{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+.chip{border:1px solid var(--borde);background:#fff;border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer}
+.chip.on{background:var(--oscuro);color:#fff;border-color:var(--oscuro)}
+.sel{border:1px solid var(--borde);border-radius:8px;padding:6px 8px;background:#fff}
+.buscar{flex:1 1 180px;border:1px solid var(--borde);border-radius:8px;padding:7px 10px}
+.lista{display:flex;flex-direction:column;gap:10px}
+.fa{display:grid;grid-template-columns:4px 1fr auto;gap:0 14px;background:#fff;border:1px solid var(--borde);border-radius:12px;overflow:hidden}
+.fa .bar{background:var(--rojo)}.fa.Dudoso .bar{background:#94a3b8}.fa.Aviso .bar{background:#f59e0b}.fa.corr .bar{background:#22c55e}
+.fa .cuerpo{padding:12px 0;min-width:0}
+.fa .t1{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:600}
+.fa .usr{font-size:13.5px;margin-top:4px}
+.fa .pags{font-size:12.5px;margin-top:6px;color:var(--sub)}
+.fa .pags a{word-break:break-all}
+.fa .lado{padding:12px 14px 12px 0;display:flex;flex-direction:column;align-items:flex-end;gap:8px;min-width:150px}
+.fa.corr{background:#fbfefc}
+.pill{font-size:11.5px;font-weight:700;border-radius:999px;padding:2px 9px;white-space:nowrap}
+.pill.pend{background:var(--suave);color:var(--sub);border:1px solid var(--borde)}
+.pill.ok{background:#dcfce7;color:#166534}.pill.ko{background:#fee2e2;color:#991b1b}
+.pill.nuevo{background:var(--azul2);color:var(--azul)}.pill.dud{background:#f1f5f9;color:#475569}.pill.aviso{background:#fef3c7;color:#92400e}.pill.grave{background:#fee2e2;color:#991b1b}
+.motivo{font-size:12px;color:var(--rojo);text-align:right;max-width:260px;word-break:break-word;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.nada{text-align:center;padding:40px;color:var(--verde);font-weight:600}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid #cbd5e1;border-top-color:var(--azul);border-radius:50%;animation:g .9s linear infinite;vertical-align:-2px}
+@keyframes g{to{transform:rotate(360deg)}}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--borde);vertical-align:top}
+th{font-size:11.5px;color:var(--sub);text-transform:uppercase;letter-spacing:.04em}
+.oculto{display:none!important}
+.act{margin-top:12px;padding:12px;border-radius:10px;background:#1e3a8a;color:#fff;font-size:13px;line-height:1.4}
+.act button{margin-top:8px;width:100%;padding:8px;border:0;border-radius:8px;background:#22d3ee;color:#0f172a;font-weight:700;cursor:pointer}
+.act button:disabled{opacity:.6;cursor:wait}
+.ver{margin-top:auto;padding-top:10px;font-size:11px;color:#94a3b8}
+.ver button{display:block;margin-top:6px;padding:6px 10px;border:1px solid #475569;border-radius:8px;background:none;color:#cbd5e1;font-size:12px;cursor:pointer}
+.ver button:hover{background:#1e293b}.ver button:disabled{opacity:.6;cursor:wait}
+.toast.bien{background:#065f46}
+.toast{position:fixed;right:20px;bottom:20px;z-index:50;max-width:420px;background:#7f1d1d;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);font-size:14px}
+/* --- adaptación al tamaño de la ventana --- */
+@media(max-width:1200px){.tour{grid-template-columns:1fr}.shot{max-width:900px}}
+@media(max-width:900px){
+  .app{grid-template-columns:1fr}
+  aside{position:static;height:auto;flex-direction:row;align-items:center;gap:10px;padding:10px 12px;overflow-x:auto}
+  .logo{flex:0 0 auto}.logo b{display:none}
+  .nuevo{flex:0 0 auto;white-space:nowrap;padding:9px 12px}
+  .tit-lat{display:none}
+  .hist{flex-direction:row;gap:6px}
+  .hi{flex:0 0 230px;padding:6px 8px}
+  .vacio-lat{white-space:nowrap}
+}
+@media(max-width:640px){
+  .campo{flex-direction:column}.campo .btn{padding:13px;justify-content:center}
+  .hero{padding:20px}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .kpi{padding:10px 12px}.kpi .n{font-size:22px}
+  .acciones{width:100%}.acciones .btn{flex:1 1 auto;justify-content:center}
+  .fa{grid-template-columns:4px minmax(0,1fr)}
+  .fa .cuerpo{padding-right:12px}
+  .fa .lado{grid-column:2;align-items:flex-start;padding:0 12px 12px 0;min-width:0}
+  .motivo{text-align:left;max-width:none}
+  .pasos .pa{font-size:11px;text-align:center}
+  .barra .sel,.barra .buscar,.barra .btn{flex:1 1 100%}
+  .tira button{flex-basis:90px}
+}
+</style></head>
+<body><div class="app">
+
+<aside>
+  <div class="logo"><i>✓</i><b>QA Web</b></div>
+  <button class="nuevo" id="btnNuevo">+ Nuevo análisis</button>
+  <div class="tit-lat">Webs analizadas</div>
+  <div class="hist" id="hist"></div>
+  <div class="act" id="act" hidden></div>
+  <div class="ver"><span id="ver"></span> <button id="btnBuscarAct" hidden>Buscar actualizaciones</button></div>
+</aside>
+
+<main>
+  <!-- Formulario -->
+  <section id="vNuevo" class="panel hero">
+    <h1>¿Qué web revisamos?</h1>
+    <div class="sub">Enlaces e imágenes rotos, errores del servidor, lorem ipsum y encabezados, con un recorrido visual por lo más importante.</div>
+    <form id="form" class="campo">
+      <input id="url" placeholder="https://tu-web.es/" aria-label="URL de la web" autocomplete="url" required>
+      <button class="btn p" id="go">Analizar</button>
+    </form>
+    <div class="opts">
+      <label class="opt"><input type="checkbox" id="inseguro"> Certificado autofirmado</label>
+      <label class="opt"><input type="checkbox" id="sinext"> Sin enlaces externos</label>
+      <label class="opt"><input type="checkbox" id="rec" checked> Recorrido visual</label>
+    </div>
+    <div class="ayuda">
+      <div><b>🔗 Enlaces y recursos</b>Comprueba cada enlace, imagen, CSS y JS de todas las páginas.</div>
+      <div><b>🎯 Recorrido visual</b>Capturas de la web con cada fallo importante marcado en rojo.</div>
+      <div><b>↻ Recomprobar</b>Tras arreglar algo, revisa solo ese fallo en sus páginas.</div>
+      <div><b>🖱 Botones a mano</b>Pulsa tú los botones y la app comprueba si funcionan.</div>
+    </div>
+  </section>
+
+  <!-- Progreso -->
+  <section id="vProg" class="panel oculto">
+    <h2 id="progTit">Analizando…</h2>
+    <div class="pasos" id="pasos"></div>
+    <div style="display:flex;gap:30px;margin:6px 0 4px">
+      <div><div class="contador" id="cPag">0</div><div class="sub">páginas rastreadas</div></div>
+      <div><div class="contador" id="cCola">–</div><div class="sub">páginas en cola</div></div>
+      <div><div class="contador" id="cUrl">–</div><div class="sub">URLs a comprobar</div></div>
+    </div>
+    <details open><summary>Registro</summary><pre class="log" id="log"></pre></details>
+  </section>
+
+  <!-- Resultado -->
+  <section id="vRes" class="oculto"></section>
+</main>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const host = u => { try { return new URL(u).host.replace(/^www\./, ''); } catch { return u; } };
+const ICONOS = [['URL', '🔗'], ['Lorem', '📝'], ['Contenido de ejemplo', '📝'], ['Encabezados', '🔠'], ['Error del servidor', '🔥'],
+  ['SEO', '🔍'], ['Indexación', '🚫'], ['Seguridad', '🔒'], ['Accesibilidad', '♿'], ['Móvil', '📱'], ['Rendimiento', '🐢'],
+  ['Legal', '⚖️'], ['Enlace tel', '☎️'], ['Enlace a entorno', '🧪'], ['Enlace interno', '↪️'], ['Pie', '📅']];
+const ICONO = t => (ICONOS.find(([p]) => t.startsWith(p)) || [0, '⚠'])[1];
+const GRAV = {Fallo: ['grave', 'Grave'], Aviso: ['aviso', 'A tener en cuenta'], Dudoso: ['dud', 'Dudoso']};
+const post = (u, d) => fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(d || {})});
+
+let actual = null, pestana = 'recorrido', paso = 0, filtroTipo = 'Todos', filtroEstado = 'todos', filtroGrav = 'todas', texto = '';
+let sondeo = null, ultimoId = null, recomprobando = new Map(), estadoTrabajo = 'libre';   // índice -> hora de inicio
+
+/* ---------------- historial ---------------- */
+async function cargarHistorial(){
+  const h = await (await fetch('/api/historial')).json();
+  $('#hist').innerHTML = h.length ? h.map(x => `
+    <div class="hi ${actual && actual.id === x.id ? 'on' : ''}" data-id="${esc(x.id)}" role="button" tabindex="0">
+      <div class="ini">${esc(host(x.url)[0])}</div>
+      <div style="min-width:0"><div class="h">${esc(host(x.url))}</div><div class="f">${esc(x.fecha)} · ${x.n_paginas} pág.</div>
+        <div class="bs">${x.fallos ? `<span class="mini r">${x.fallos} fallos</span>` : '<span class="mini v">sin fallos</span>'}${x.corregidos ? `<span class="mini v">${x.corregidos} ✔</span>` : ''}${x.avisos ? `<span class="mini a">${x.avisos} avisos</span>` : ''}</div></div>
+      <div class="acc">
+        <button class="re" title="Volver a analizar esta web" aria-label="Volver a analizar ${esc(host(x.url))}" data-re="${esc(x.id)}">↻</button>
+        <button class="re del" title="Eliminar este análisis" aria-label="Eliminar el análisis de ${esc(host(x.url))} del ${esc(x.fecha)}" data-del="${esc(x.id)}">🗑</button>
+      </div>
+    </div>`).join('') : '<div class="vacio-lat">Aún no hay análisis. Los que hagas aparecerán aquí.</div>';
+  $('#hist').querySelectorAll('.hi').forEach(el => {
+    el.onclick = e => { if (!e.target.closest('.acc')) abrir(el.dataset.id); };
+    el.onkeydown = e => { if (e.key === 'Enter') abrir(el.dataset.id); };
+  });
+  $('#hist').querySelectorAll('[data-re]').forEach(b => b.onclick = async () => {
+    const d = await (await fetch('/api/analisis?id=' + encodeURIComponent(b.dataset.re))).json();
+    reanalizar(d);
+  });
+  // Eliminar en dos pasos: el primer clic pide confirmación en el propio botón
+  $('#hist').querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (!b.classList.contains('confirmar')) {
+      b.classList.add('confirmar'); b.textContent = '¿Borrar?';
+      setTimeout(() => { if (b.isConnected) { b.classList.remove('confirmar'); b.textContent = '🗑'; } }, 3000);
+      return;
+    }
+    const r = await post('/api/borrar', {id: b.dataset.del});
+    if (!r.ok) return alert((await r.json()).error);
+    if (actual && actual.id === b.dataset.del) { actual = null; mostrar('vNuevo'); }
+    cargarHistorial();
+  });
+}
+
+function mostrar(v){ ['vNuevo','vProg','vRes'].forEach(x => $('#' + x).classList.toggle('oculto', x !== v)); }
+
+async function abrir(id){
+  const r = await fetch('/api/analisis?id=' + encodeURIComponent(id));
+  if (!r.ok) return;
+  const nuevo = !actual || actual.id !== id;
+  actual = await r.json();
+  if (nuevo) { paso = 0; filtroTipo = 'Todos'; filtroEstado = 'todos'; filtroGrav = 'todas'; texto = ''; pestana = actual.recorrido.length ? 'recorrido' : 'fallos'; }
+  mostrar('vRes');
+  pintar(); cargarHistorial();
+}
+
+/* ---------------- análisis ---------------- */
+$('#btnNuevo').onclick = () => { actual = null; mostrar(estadoTrabajo === 'analizando' || estadoTrabajo === 'recorrido' ? 'vProg' : 'vNuevo'); cargarHistorial(); $('#url').focus(); };
+
+$('#form').onsubmit = e => {
+  e.preventDefault();
+  lanzar({url:$('#url').value, inseguro:$('#inseguro').checked,
+          sin_externas:$('#sinext').checked, recorrido:$('#rec').checked});
+};
+
+function reanalizar(d){ lanzar({url:d.url, ...d.opciones, max_paginas:null}); }   // siempre todas las páginas
+
+async function lanzar(op){
+  const r = await post('/api/analizar', op), j = await r.json();
+  if (!r.ok) return alert(j.error);
+  ultimoId = null; actual = null; cargarHistorial(); $('#progTit').textContent = 'Analizando ' + host(j.url) + '…';
+  mostrar('vProg'); empezarSondeo();
+}
+
+function empezarSondeo(){ clearInterval(sondeo); sondeo = setInterval(consultar, 1000); consultar(); }
+
+async function consultar(){
+  const j = await (await fetch('/api/estado')).json();
+  const previo = estadoTrabajo; estadoTrabajo = j.estado;
+  const activo = j.estado === 'analizando' || j.estado === 'recorrido';
+  $('#go').disabled = activo;
+  if (activo || (previo !== j.estado && j.estado === 'error')) pintarProgreso(j);
+  if (j.id && j.id !== ultimoId && activo) { ultimoId = j.id; }
+  if (previo !== j.estado && j.estado === 'hecho' && j.id) { await abrir(j.id); mostrar('vRes'); }
+  if (j.estado === 'error' && previo !== 'error') $('#progTit').textContent = 'No se pudo completar el análisis';
+  if (actual) pintarBotones(j.botones);
+  if (!activo && j.botones.estado !== 'activo') clearInterval(sondeo);
+}
+
+function pintarProgreso(j){
+  if (!actual) mostrar('vProg');   // si estás mirando otro análisis, no se lo quitamos de delante
+  const log = j.log.join('\n');
+  const n = (log.match(/^\s*\[\s*\d+\]/gm) || []).length;
+  const m = log.match(/Comprobando (\d+) URLs/), colas = [...log.matchAll(/\(en cola: (\d+)\)/g)];
+  $('#cCola').textContent = m ? 0 : colas.length ? colas[colas.length - 1][1] : '–';
+  const fase = j.estado === 'recorrido' ? 2 : m ? 1 : 0;
+  $('#cPag').textContent = n; $('#cUrl').textContent = m ? m[1] : '–';
+  $('#pasos').innerHTML = ['Rastreo de páginas', 'Comprobación de enlaces', 'Recorrido visual', 'Listo'].map((t, i) =>
+    `<div class="pa ${i < fase ? 'hecho' : i === fase ? 'act' : ''}"><div class="c">${i < fase ? '✓' : i + 1}</div>${t}</div>`).join('');
+  const el = $('#log'), abajo = el.scrollTop + el.clientHeight >= el.scrollHeight - 5;
+  el.textContent = log; if (abajo) el.scrollTop = el.scrollHeight;
+}
+
+/* ---------------- resultado ---------------- */
+const estadoDe = f => !f.recheck ? 'pend' : f.recheck.corregido ? 'ok' : 'ko';
+
+function pintar(){
+  const d = actual, fs = d.fallos;
+  const pend = fs.filter(f => f.gravedad === 'Fallo' && estadoDe(f) !== 'ok').length;
+  const corr = fs.filter(f => estadoDe(f) === 'ok').length;
+  const dud = fs.filter(f => f.gravedad === 'Dudoso' && estadoDe(f) !== 'ok').length;
+  const av = fs.filter(f => f.gravedad === 'Aviso' && estadoDe(f) !== 'ok').length;
+  const comp = d.comparacion, nuevos = fs.filter(f => f.nuevo).length;
+  const intermit = fs.filter(f => f.vista_en_recorrido).length;
+  $('#vRes').innerHTML = `
+  <div class="panel">
+    <div class="cab">
+      <div><div class="sub" style="font-size:13px">Análisis del ${esc(d.fecha)}</div><h1>${esc(host(d.url))}</h1>
+        <a class="url" href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.url)}</a></div>
+      <div class="acciones">
+        <button class="btn p" id="btnRe" ${estadoTrabajo === 'analizando' || estadoTrabajo === 'recorrido' ? 'disabled' : ''}>↻ Volver a analizar</button>
+        <a class="btn s" href="/descargar/xlsx?id=${encodeURIComponent(d.id)}">⬇ Excel</a>
+        <a class="btn s" href="/descargar/md?id=${encodeURIComponent(d.id)}">⬇ Informe .md</a>
+      </div>
+    </div>
+    ${comp ? `<div class="aviso i">📊 <div>Comparado con el análisis del <b>${esc(comp.fecha_anterior)}</b>: <b style="color:var(--verde)">${comp.desaparecidos.length} fallos ya no aparecen</b> y hay <b>${nuevos} nuevos</b>.
+      ${comp.desaparecidos.length ? `<details style="margin-top:4px"><summary>Ver los que ya no aparecen</summary><ul style="margin:6px 0 0;padding-left:18px">${comp.desaparecidos.map(x => `<li>${esc(x.tipo)}: ${esc(x.detalle)}</li>`).join('')}</ul></details>` : ''}</div></div>` : ''}
+    ${intermit ? `<div class="aviso a">🔥 <div>Durante el recorrido, el servidor mostró un error en ${intermit} página(s) que en el análisis cargaban bien (por ejemplo «Error establishing a database connection»). Es un fallo real e intermitente y se ha añadido a la lista.</div></div>` : ''}
+    ${d.truncado ? `<div class="aviso a">⚠ <div>${d.opciones.max_paginas
+      ? `Este análisis se hizo con un límite de ${d.opciones.max_paginas} páginas y quedaron páginas sin mirar. Pulsa «Volver a analizar» para revisarlas todas.`
+      : 'Se alcanzó el tope de seguridad de 5.000 páginas: la web parece tener direcciones infinitas (filtros, calendarios…) y quedan páginas sin analizar.'}</div></div>` : ''}
+  </div>
+  <div class="kpis">
+    <div class="kpi"><div class="n">${d.n_paginas}</div><div class="l">páginas analizadas</div></div>
+    <div class="kpi"><div class="n">${d.n_urls}</div><div class="l">URLs comprobadas</div></div>
+    <div class="kpi ${pend ? 'r' : 'v'}"><div class="n">${pend}</div><div class="l">fallos graves pendientes</div></div>
+    <div class="kpi a"><div class="n">${av}</div><div class="l">avisos, a tener en cuenta</div></div>
+    <div class="kpi v"><div class="n">${corr}</div><div class="l">corregidos (recomprobados)</div></div>
+    <div class="kpi"><div class="n" style="color:#64748b">${dud}</div><div class="l">dudosos, revisar a mano</div></div>
+  </div>
+  <div class="tabs" role="tablist">
+    ${[['recorrido', '🎯 Recorrido', d.recorrido.length], ['fallos', '📋 Todos los fallos', fs.length], ['botones', '🖱 Botones a mano', '']].map(([k, t, n]) =>
+      `<button class="tab ${pestana === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${pestana === k}">${t}${n !== '' ? `<span class="cn">${n}</span>` : ''}</button>`).join('')}
+  </div>
+  <div id="cont"></div>`;
+  $('#btnRe').onclick = () => reanalizar(d);
+  $('#vRes').querySelectorAll('.tab').forEach(b => b.onclick = () => { pestana = b.dataset.tab; pintar(); });
+  ({recorrido: pintarTour, fallos: pintarFallos, botones: pintarPanelBotones})[pestana]();
+}
+
+/* botón de recomprobar, igual en el recorrido y en la lista */
+function botonRe(i){
+  const f = actual.fallos[i];
+  if (recomprobando.has(i)) return `<button class="btn s chico" disabled><span class="spin"></span> Comprobando ${f.paginas.length > 1 ? f.paginas.length + ' páginas' : ''}… <span data-rct="${i}"></span></button>`;
+  return `<button class="btn s chico" data-rc="${i}" title="Revisa solo este fallo en sus páginas">↻ ${f.recheck ? 'Volver a comprobar' : 'Recomprobar'}</button>`;
+}
+function estadoHTML(f){
+  const e = estadoDe(f);
+  if (e === 'pend') return '<span class="pill pend">Pendiente</span>';
+  const h = `${esc(f.recheck.fecha.slice(5).split('-').reverse().join('/'))} ${esc(f.recheck.hora)}`;
+  return e === 'ok' ? `<span class="pill ok">✔ Corregido · ${h}</span>`
+    : `<span class="pill ko">✖ Sigue fallando · ${h}</span>${f.recheck.motivos.length ? `<div class="motivo">${esc(f.recheck.motivos[0])}${f.recheck.siguen.length > 1 ? ` (en ${f.recheck.siguen.length} páginas)` : ''}</div>` : ''}`;
+}
+function activarRe(cont){ cont.querySelectorAll('[data-rc]').forEach(b => b.onclick = () => recomprobar([+b.dataset.rc])); }
+
+async function recomprobar(idxs){
+  idxs = idxs.filter(i => !recomprobando.has(i));
+  if (!idxs.length) return;
+  const id = actual.id, t0 = Date.now();
+  idxs.forEach(i => recomprobando.set(i, t0)); pintar();
+  try {
+    const r = await post('/api/recomprobar', {id, fallos: idxs}), j = await r.json();
+    if (!r.ok) avisar(j.error || 'No se pudo recomprobar');
+    else if (actual && actual.id === id) for (const [i, f] of Object.entries(j)) actual.fallos[+i] = f;
+  } catch (e) { avisar('Se perdió la conexión con la app: ¿sigue abierta la ventana de la terminal?'); }
+  finally { idxs.forEach(i => recomprobando.delete(i)); }
+  if (actual && actual.id === id) pintar();
+  cargarHistorial();
+}
+// segundos que lleva cada recomprobación, sin repintar toda la vista
+setInterval(() => document.querySelectorAll('[data-rct]').forEach(s => {
+  const t = recomprobando.get(+s.dataset.rct); if (t) s.textContent = Math.round((Date.now() - t) / 1000) + ' s';
+}), 1000);
+function avisar(msg, bien){
+  const t = document.createElement('div');
+  t.className = 'toast' + (bien ? ' bien' : ''); t.textContent = msg; t.setAttribute('role', 'alert');
+  document.body.appendChild(t); setTimeout(() => t.remove(), 7000);
+}
+
+function pintarTour(){
+  const c = $('#cont'), T = actual.recorrido;
+  if (!T.length) { c.innerHTML = `<div class="panel nada">${actual.fallos.length ? 'No se hizo recorrido en este análisis.' : '✔ Sin fallos: nada que recorrer.'}</div>`; return; }
+  const t = T[paso], f = actual.fallos[t.fallo_id];
+  c.innerHTML = `<div class="panel"><div class="tour">
+    <div class="shot">${t.img ? `<a href="${t.img}" target="_blank"><img src="${t.img}" alt="Captura de ${esc(t.pagina)} con el fallo marcado en rojo"></a>` : '<div class="sin">Sin captura</div>'}</div>
+    <div>
+      <div class="sub" style="font-size:13px">Paso ${paso + 1} de ${T.length}</div>
+      <div class="tipo-t">${ICONO(t.tipo)} ${esc(t.tipo)}</div>
+      ${t.error_servidor ? `<div class="aviso a" style="margin:0 0 10px">🔥 <div>Al abrir la página, el servidor mostró <b>«${esc(t.error_servidor)}»</b>. ${esc(t.nota)}</div></div>` : ''}
+      <div class="ve"><b>Qué ve el usuario:</b> ${esc(t.usuario || '—')}</div>
+      <div class="det">${esc(t.detalle)}</div>
+      <p style="font-size:13px;word-break:break-all">Página: <a href="${esc(t.pagina)}" target="_blank" rel="noopener">${esc(t.pagina)}</a>${t.n_paginas > 1 ? ` <b>(y ${t.n_paginas - 1} más)</b>` : ''}</p>
+      ${t.nota && !t.error_servidor ? `<div class="aviso a" style="margin:0 0 10px">ℹ <div>${esc(t.nota)}</div></div>` : ''}
+      ${f ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0">${estadoHTML(f)} ${botonRe(t.fallo_id)}</div>` : ''}
+      <div style="display:flex;gap:8px;margin-top:16px">
+        <button class="btn s" id="ant" ${paso ? '' : 'disabled'}>← Anterior</button>
+        <button class="btn p" id="sig" ${paso < T.length - 1 ? '' : 'disabled'}>Siguiente →</button>
+      </div>
+      <div class="sub" style="font-size:12px;margin-top:8px">Usa ← → del teclado</div>
+    </div></div>
+    <div class="tira">${T.map((x, i) => { const ff = actual.fallos[x.fallo_id];
+      return `<button class="${i === paso ? 'on' : ''}" data-i="${i}" title="${esc(x.tipo)}">${x.img ? `<img src="${x.img}" alt="">` : '<div style="aspect-ratio:16/10"></div>'}<span>${i + 1}</span>${ff && ff.recheck ? `<b class="ok-b">${ff.recheck.corregido ? '✅' : '❌'}</b>` : ''}</button>`; }).join('')}</div>
+  </div>`;
+  $('#ant').onclick = () => ir(paso - 1); $('#sig').onclick = () => ir(paso + 1);
+  c.querySelectorAll('.tira button').forEach(b => b.onclick = () => ir(+b.dataset.i));
+  activarRe(c);
+}
+function ir(i){ if (actual && i >= 0 && i < actual.recorrido.length) { paso = i; pintar(); } }
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || !actual || pestana !== 'recorrido') return;
+  if (e.key === 'ArrowRight') ir(paso + 1); if (e.key === 'ArrowLeft') ir(paso - 1);
+});
+
+function pintarFallos(){
+  const c = $('#cont'), fs = actual.fallos;
+  const tipos = {}; fs.forEach(f => tipos[f.tipo] = (tipos[f.tipo] || 0) + 1);
+  c.innerHTML = `<div class="barra" id="chips"></div>
+    <div class="barra">
+      <select class="sel" id="fGrav" aria-label="Filtrar por gravedad">
+        ${[['todas', 'Toda gravedad'], ['Fallo', 'Solo graves'], ['Aviso', 'Solo avisos'], ['Dudoso', 'Solo dudosos']].map(([k, t]) => `<option value="${k}" ${filtroGrav === k ? 'selected' : ''}>${t}</option>`).join('')}
+      </select>
+      <select class="sel" id="fEst" aria-label="Filtrar por estado">
+        ${[['todos', 'Todos los estados'], ['pend', 'Pendientes'], ['ko', 'Siguen fallando'], ['ok', 'Corregidos'], ['nuevo', 'Nuevos']].map(([k, t]) => `<option value="${k}" ${filtroEstado === k ? 'selected' : ''}>${t}</option>`).join('')}
+      </select>
+      <input class="buscar" id="fTxt" placeholder="Buscar en los fallos…" value="${esc(texto)}" aria-label="Buscar">
+      <button class="btn s chico" id="reTodos">↻ Recomprobar los de la lista</button>
+    </div>
+    <div class="lista" id="lista"></div>`;
+  $('#chips').innerHTML = ['Todos', ...Object.keys(tipos).sort()].map(t =>
+    `<button class="chip ${t === filtroTipo ? 'on' : ''}" data-t="${esc(t)}">${t === 'Todos' ? '' : ICONO(t) + ' '}${esc(t)} · ${t === 'Todos' ? fs.length : tipos[t]}</button>`).join('');
+  $('#chips').querySelectorAll('.chip').forEach(b => b.onclick = () => { filtroTipo = b.dataset.t; pintarFallos(); });
+  $('#fEst').onchange = e => { filtroEstado = e.target.value; filas(); };
+  $('#fGrav').onchange = e => { filtroGrav = e.target.value; filas(); };
+  $('#fTxt').oninput = e => { texto = e.target.value; filas(); };
+  $('#reTodos').onclick = () => recomprobar(visibles());   // una sola petición: cada página se descarga una vez
+  filas();
+
+  function visibles(){
+    const q = texto.toLowerCase();
+    const peso = {Fallo: 0, Aviso: 1, Dudoso: 2};
+    return fs.map((f, i) => i).sort((a, b) => peso[fs[a].gravedad] - peso[fs[b].gravedad] || a - b).filter(i => { const f = fs[i];
+      return (filtroTipo === 'Todos' || f.tipo === filtroTipo)
+        && (filtroGrav === 'todas' || f.gravedad === filtroGrav)
+        && (filtroEstado === 'todos' || (filtroEstado === 'nuevo' ? f.nuevo : estadoDe(f) === filtroEstado))
+        && (!q || (f.detalle + ' ' + f.usuario + ' ' + f.paginas.join(' ')).toLowerCase().includes(q)); });
+  }
+  function filas(){
+    const idx = visibles();
+    $('#lista').innerHTML = idx.length ? idx.map(i => { const f = fs[i];
+      return `<div class="fa ${f.gravedad} ${estadoDe(f) === 'ok' ? 'corr' : ''}">
+        <div class="bar"></div>
+        <div class="cuerpo">
+          <div class="t1">${ICONO(f.tipo)} ${esc(f.tipo)} <span class="pill ${GRAV[f.gravedad][0]}">${GRAV[f.gravedad][1]}</span> ${f.nuevo ? '<span class="pill nuevo">Nuevo</span>' : ''}</div>
+          <div class="det" style="margin-top:2px">${esc(f.detalle)}</div>
+          ${f.usuario ? `<div class="usr">👁 ${esc(f.usuario)}</div>` : ''}
+          <div class="pags">${f.paginas.length === 1 ? `En <a href="${esc(f.paginas[0])}" target="_blank" rel="noopener">${esc(f.paginas[0])}</a>`
+            : `<details><summary>En ${f.paginas.length} páginas</summary>${f.paginas.map(p => `<div><a href="${esc(p)}" target="_blank" rel="noopener">${esc(p)}</a></div>`).join('')}</details>`}</div>
+        </div>
+        <div class="lado">${estadoHTML(f)}${botonRe(i)}</div>
+      </div>`; }).join('')
+      : `<div class="panel nada">${fs.length ? 'Nada coincide con el filtro.' : '✔ Sin fallos detectados.'}</div>`;
+    activarRe($('#lista'));
+  }
+}
+
+/* ---------------- botones a mano ---------------- */
+let ultimoBotones = {estado: 'libre', resultados: [], descargas: false};
+function pintarPanelBotones(){
+  $('#cont').innerHTML = `<div class="panel">
+    <div class="sub">Se abre un navegador con <b>${esc(host(actual.url))}</b> y los botones marcados en azul. Haz clic en los que quieras:
+    cada clic se comprueba solo y el botón queda en <b style="color:var(--verde)">verde</b> si funciona o <b style="color:var(--rojo)">rojo</b> si falla.
+    Los <b style="color:#b45309">naranjas</b> envían un formulario: solo se envía si tú lo pulsas.</div>
+    <div class="acciones" style="margin-top:14px">
+      <button class="btn p" id="bgo">🖱 Abrir navegador y probar botones</button>
+      <button class="btn s oculto" id="bstop">■ Terminar y guardar</button>
+      <a class="btn s oculto" id="bx" href="/descargar/botones_xlsx">⬇ Excel de botones</a>
+      <a class="btn s oculto" id="bm" href="/descargar/botones_md">⬇ Botones .md</a>
+    </div>
+    <div id="bres" style="margin-top:16px"></div></div>`;
+  $('#bgo').onclick = async () => {
+    const r = await post('/api/botones', {url: actual.url, inseguro: actual.opciones.inseguro}), j = await r.json();
+    if (!r.ok) return alert(j.error);
+    empezarSondeo();
+  };
+  $('#bstop').onclick = () => post('/api/botones/parar');
+  pintarBotones(ultimoBotones);
+}
+function pintarBotones(b){
+  ultimoBotones = b;
+  if (pestana !== 'botones' || !$('#bres')) return;
+  const activo = b.estado === 'activo';
+  $('#bgo').disabled = activo; $('#bstop').classList.toggle('oculto', !activo);
+  ['#bx', '#bm'].forEach(s => $(s).classList.toggle('oculto', !(b.descargas && !activo)));
+  if (b.estado === 'libre') { $('#bres').innerHTML = ''; return; }
+  const orden = {fallo:0, aviso:1, ok:2}, et = {fallo:['ko', 'Falla'], aviso:['dud', 'Aviso'], ok:['ok', 'Funciona']};
+  const n = k => b.resultados.filter(r => r.resultado === k).length;
+  const lista = [...b.resultados].sort((x, y) => orden[x.resultado] - orden[y.resultado] || y.hora.localeCompare(x.hora));
+  $('#bres').innerHTML = `<div style="margin-bottom:10px">${activo ? '<span class="spin"></span> Sesión abierta en el navegador · ' : ''}
+    <b>${b.resultados.length}</b> probados · <b style="color:var(--verde)">${n('ok')} funcionan</b> · <b style="color:var(--rojo)">${n('fallo')} fallan</b> · ${n('aviso')} avisos</div>
+    ${lista.length ? `<table><thead><tr><th>Resultado</th><th>Botón</th><th>Detalle</th><th>Página</th></tr></thead><tbody>${lista.map(r => `<tr>
+      <td><span class="pill ${et[r.resultado][0]}">${et[r.resultado][1]}</span></td><td>${esc(r.boton)}</td><td class="det">${esc(r.detalle)}</td>
+      <td><a href="${esc(r.pagina)}" target="_blank" rel="noopener" style="word-break:break-all;font-size:12px">${esc(r.pagina)}</a></td></tr>`).join('')}</tbody></table>`
+      : '<div class="sub">Aún no has pulsado ningún botón.</div>'}`;
+}
+
+/* ---------------- actualizaciones ---------------- */
+async function mirarVersion(forzar){
+  const v = await (await fetch('/api/version' + (forzar ? '?forzar=1' : ''))).json();
+  $('#ver').textContent = 'Versión ' + v.actual;
+  $('#btnBuscarAct').hidden = !v.puede;
+  if (!v.nueva) { $('#act').hidden = true; return false; }
+  const a = $('#act');
+  a.innerHTML = `<b>Hay una versión nueva (${esc(v.nueva.version)})</b>${v.nueva.notas ? `<div style="opacity:.85;margin-top:4px;white-space:pre-line;max-height:120px;overflow:auto">${esc(v.nueva.notas)}</div>` : ''}<button id="btnAct">Actualizar ahora</button>`;
+  a.hidden = false;
+  $('#btnAct').onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Descargando…';
+    const r = await fetch('/api/actualizar', {method: 'POST', body: '{}'});
+    const j = await r.json();
+    if (!r.ok) { avisar(j.error || 'No se pudo actualizar'); e.target.disabled = false; e.target.textContent = 'Actualizar ahora'; return; }
+    a.innerHTML = '<b>Actualizando…</b><div>QA Web se cerrará y se volverá a abrir sola en unos segundos. Puedes cerrar esta pestaña.</div>';
+  };
+  return true;
+}
+$('#btnBuscarAct').onclick = async (e) => {
+  e.target.disabled = true; e.target.textContent = 'Buscando…';
+  try {
+    if (!await mirarVersion(true)) avisar('Ya tienes la última versión.', true);
+  } catch { avisar('No se pudo comprobar: ¿hay conexión a internet?'); }
+  e.target.disabled = false; e.target.textContent = 'Buscar actualizaciones';
+};
+
+/* ---------------- arranque ---------------- */
+(async () => {
+  mirarVersion();
+  await cargarHistorial();
+  const j = await (await fetch('/api/estado')).json();
+  estadoTrabajo = j.estado; ultimoBotones = j.botones;
+  if (j.estado === 'analizando' || j.estado === 'recorrido' || j.botones.estado === 'activo') empezarSondeo();
+  if (j.estado === 'analizando' || j.estado === 'recorrido') pintarProgreso(j);
+})();
+</script>
+</body></html>
