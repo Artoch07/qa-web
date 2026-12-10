@@ -144,6 +144,9 @@ th{font-size:11.5px;color:var(--sub);text-transform:uppercase;letter-spacing:.04
 .ver{margin-top:auto;padding-top:10px;font-size:11px;color:#94a3b8}
 .ver button{display:block;margin-top:6px;padding:6px 10px;border:1px solid #475569;border-radius:8px;background:none;color:#cbd5e1;font-size:12px;cursor:pointer}
 .ver button:hover{background:#1e293b}.ver button:disabled{opacity:.6;cursor:wait}
+.velo{position:fixed;inset:0;z-index:60;background:rgba(15,23,42,.82);display:grid;place-items:center;color:#fff;text-align:center;padding:20px}
+.velo[hidden]{display:none}
+.velo>div{max-width:440px}.velo b{font-size:22px}.velo p{opacity:.85;line-height:1.5}
 .toast.bien{background:#065f46}
 .toast{position:fixed;right:20px;bottom:20px;z-index:50;max-width:420px;background:#7f1d1d;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);font-size:14px}
 /* --- adaptación al tamaño de la ventana --- */
@@ -181,8 +184,10 @@ th{font-size:11.5px;color:var(--sub);text-transform:uppercase;letter-spacing:.04
   <div class="tit-lat">Webs analizadas</div>
   <div class="hist" id="hist"></div>
   <div class="act" id="act" hidden></div>
-  <div class="ver"><span id="ver"></span> <button id="btnBuscarAct" hidden>Buscar actualizaciones</button></div>
+  <div class="ver"><span id="ver"></span> <button id="btnBuscarAct" hidden>Buscar actualizaciones</button>
+    <button id="btnSalir">Cerrar QA Web</button></div>
 </aside>
+<div class="velo" id="velo" hidden><div><b id="veloTit"></b><p id="veloTxt"></p></div></div>
 
 <main>
   <!-- Formulario -->
@@ -408,7 +413,7 @@ async function recomprobar(idxs){
   cargarHistorial();
 }
 // segundos que lleva cada recomprobación, sin repintar toda la vista
-setInterval(() => document.querySelectorAll('[data-rct]').forEach(s => {
+setInterval(() => !pausado && document.querySelectorAll('[data-rct]').forEach(s => {
   const t = recomprobando.get(+s.dataset.rct); if (t) s.textContent = Math.round((Date.now() - t) / 1000) + ' s';
 }), 1000);
 function avisar(msg, bien){
@@ -568,6 +573,57 @@ $('#btnBuscarAct').onclick = async (e) => {
   } catch { avisar('No se pudo comprobar: ¿hay conexión a internet?'); }
   e.target.disabled = false; e.target.textContent = 'Buscar actualizaciones';
 };
+
+/* ---------------- ciclo de vida ----------------
+   El programa vive mientras haya una pestaña abierta: cada pestaña "late" y al cerrarse
+   se despide. Si la pestaña pasa 15 min en segundo plano se pone en pausa (sin refrescos,
+   un latido cada 5 min) y se reanuda al volver a ella. */
+const PESTANA = Math.random().toString(36).slice(2);
+let PAUSA_MS = 15 * 60e3, pausado = false, cerrado = false, ocultaDesde = document.hidden ? Date.now() : null, ultimoLatido = 0;
+function velo(tit, txt){ $('#veloTit').textContent = tit; $('#veloTxt').textContent = txt; $('#velo').hidden = !tit; }
+async function latir(){
+  ultimoLatido = Date.now();
+  try {
+    await fetch('/api/latido', {method: 'POST', body: JSON.stringify({id: PESTANA})});
+    if (cerrado) location.reload();   // el programa ha vuelto (p. ej. lo han abierto otra vez)
+  } catch {
+    cerrado = true; clearInterval(sondeo);
+    velo('QA Web está cerrado', 'Ábrelo otra vez con doble clic en «QA Web.exe». Esta pestaña se reconectará sola.');
+  }
+}
+function trabajandoAhora(){ return ['analizando', 'recorrido'].includes(estadoTrabajo) || ultimoBotones?.estado === 'activo'; }
+function revisarPausa(){
+  if (document.hidden && !pausado && ocultaDesde && Date.now() - ocultaDesde >= PAUSA_MS && !trabajandoAhora()) {
+    pausado = true; clearInterval(sondeo);
+    velo('En pausa', 'QA Web se ha puesto en pausa por inactividad. Se reanuda sola al volver a esta pestaña.');
+  }
+  if (!pausado || cerrado || Date.now() - ultimoLatido >= 5 * 60e3) latir();
+}
+async function reanudar(){
+  pausado = false; velo('');
+  await latir(); if (cerrado) return;
+  await cargarHistorial();
+  const j = await (await fetch('/api/estado')).json();
+  estadoTrabajo = j.estado; ultimoBotones = j.botones;
+  if (trabajandoAhora()) empezarSondeo();
+}
+setInterval(revisarPausa, 30e3);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) ocultaDesde = Date.now();
+  else { ocultaDesde = null; if (pausado) reanudar(); }
+});
+addEventListener('pagehide', () => navigator.sendBeacon('/api/adios', JSON.stringify({id: PESTANA})));
+addEventListener('pageshow', e => { if (e.persisted) latir(); });
+$('#btnSalir').onclick = async () => {
+  let r = await fetch('/api/salir', {method: 'POST', body: '{}'});
+  if (r.status === 409) {
+    if (!confirm('Hay un análisis en marcha. Si cierras QA Web se perderá. ¿Cerrar igualmente?')) return;
+    r = await fetch('/api/salir', {method: 'POST', body: JSON.stringify({forzar: true})});
+  }
+  cerrado = true; clearInterval(sondeo);
+  velo('QA Web se ha cerrado', 'Ya puedes cerrar esta pestaña. Para volver a usarlo, doble clic en «QA Web.exe».');
+};
+latir();
 
 /* ---------------- arranque ---------------- */
 (async () => {

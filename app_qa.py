@@ -549,6 +549,20 @@ class Manejador(BaseHTTPRequestHandler):
             datos = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         except ValueError:
             return self._json({"error": "Datos no válidos"}, 400)
+        if ruta == "/api/latido":
+            PESTANAS[str(datos.get("id", ""))[:40]] = time.monotonic()
+            CICLO["adios"] = None
+            return self._json({"ok": True})
+        if ruta == "/api/adios":   # la pestaña se cierra (o recarga: volverá a latir enseguida)
+            PESTANAS.pop(str(datos.get("id", ""))[:40], None)
+            if not PESTANAS:
+                CICLO["adios"] = time.monotonic()
+            return self._json({"ok": True})
+        if ruta == "/api/salir":
+            if trabajando() and not datos.get("forzar"):
+                return self._json({"error": "Hay un análisis en marcha"}, 409)
+            threading.Timer(0.5, salir).start()
+            return self._json({"ok": True})
         if ruta == "/api/actualizar":
             info = nueva_version()
             if not info:
@@ -665,6 +679,69 @@ class Servidor(ThreadingHTTPServer):
     daemon_threads = True
 
 
+# ---------------------------------------------------------------------------
+# Ciclo de vida: el programa vive mientras haya alguna pestaña de QA Web abierta
+# ---------------------------------------------------------------------------
+# Solo en el .exe (en desarrollo molestaría que se cerrase el servidor); QAWEB_CICLO=1 para probar
+CICLO_ACTIVO = EMPAQUETADO or os.environ.get("QAWEB_CICLO") == "1"
+PESTANAS: dict[str, float] = {}           # id de pestaña -> último latido
+CICLO = {"adios": None, "arranque": time.monotonic()}
+ESPERA_ADIOS = 10        # s tras cerrar la última pestaña (da tiempo a recargar la página)
+SIN_LATIDOS = 30 * 60    # una pestaña que no da señales en 30 min se da por cerrada
+SIN_ESTRENO = 5 * 60     # arrancado y nadie lo abre (p. ej. tras reiniciar el ordenador)
+CLAVE_ARRANQUE = r"Software\Microsoft\Windows\CurrentVersion\RunOnce"
+
+
+def trabajando() -> bool:
+    return TRABAJO["estado"] in ("analizando", "recorrido") or BOTONES["estado"] == "activo"
+
+
+def recordar_al_arrancar(si: bool) -> None:
+    """
+    Mientras está abierto, deja apuntado en RunOnce (solo de este usuario) que se abra al
+    iniciar sesión: si se apaga el ordenador con QA Web abierta y el navegador restaura la
+    pestaña, el programa ya estará esperándola. Al cerrarse bien, lo borra.
+    """
+    if not EMPAQUETADO:
+        return
+    try:
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, CLAVE_ARRANQUE) as k:
+            if si:
+                winreg.SetValueEx(k, "QA Web", 0, winreg.REG_SZ, f'"{sys.executable}" --restaurado')
+            else:
+                try:
+                    winreg.DeleteValue(k, "QA Web")
+                except FileNotFoundError:
+                    pass
+    except OSError:
+        pass   # sin permiso en el registro: solo se pierde la restauración
+
+
+def salir() -> None:
+    recordar_al_arrancar(False)
+    os._exit(0)
+
+
+def vigilar() -> None:
+    """Cierra el programa cuando ya no queda ninguna pestaña de QA Web abierta."""
+    while True:
+        time.sleep(5)
+        ahora = time.monotonic()
+        for id_, t in list(PESTANAS.items()):
+            if ahora - t > SIN_LATIDOS:
+                PESTANAS.pop(id_, None)
+                if not PESTANAS:
+                    CICLO["adios"] = ahora
+        if PESTANAS or trabajando():
+            continue
+        if CICLO["adios"] is not None:
+            if ahora - CICLO["adios"] > ESPERA_ADIOS:
+                salir()
+        elif ahora - CICLO["arranque"] > SIN_ESTRENO:
+            salir()
+
+
 def opciones_de(args) -> list[str]:
     return ["--puerto", str(args.puerto)] + (["--sin-navegador"] if args.sin_navegador else [])
 
@@ -673,6 +750,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Interfaz visual de QA web")
     ap.add_argument("--puerto", type=int, default=8765)
     ap.add_argument("--sin-navegador", action="store_true", help="No abrir el navegador")
+    ap.add_argument("--restaurado", action="store_true",
+                    help=argparse.SUPPRESS)   # arrancado al iniciar sesión: sin abrir navegador
     ap.add_argument("--completar-actualizacion", nargs=2, metavar=("CARPETA", "PID"),
                     help=argparse.SUPPRESS)   # lo usa el actualizador, no las personas
     args = ap.parse_args()
@@ -686,6 +765,11 @@ def main() -> None:
         actualizador.limpiar_temporales()
     url = f"http://127.0.0.1:{args.puerto}"
     RESULTADOS.mkdir(parents=True, exist_ok=True)
+    if sys.stdout is None:   # .exe sin ventana: los mensajes y errores van a un registro
+        sys.stdout = sys.stderr = (RESULTADOS / "registro.log").open("a", encoding="utf-8",
+                                                                    buffering=1)
+    if args.restaurado:
+        args.sin_navegador = True
     try:
         # Solo en local: el servidor pide cualquier URL que le pasen, en la red sería un proxy abierto
         srv = Servidor(("127.0.0.1", args.puerto), Manejador)
@@ -702,9 +786,10 @@ def main() -> None:
     print(f"  Se ha abierto en tu navegador: {url}")
     print(f"  Los análisis se guardan en: {RESULTADOS}")
     print()
-    print("  NO cierres esta ventana mientras uses QA Web.")
-    print("  Para salir, ciérrala.")
     print("=" * 60)
+    if CICLO_ACTIVO:
+        recordar_al_arrancar(True)
+        threading.Thread(target=vigilar, daemon=True).start()
     if not args.sin_navegador:
         abrir_interfaz(url)
     try:

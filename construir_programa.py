@@ -12,6 +12,7 @@ Necesita: pip install pyinstaller pillow.  Vuelve a ejecutarlo tras cada cambio 
 El programa no lleva navegador: usa el Microsoft Edge que ya trae Windows.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -22,7 +23,8 @@ from PIL import Image, ImageDraw
 import actualizador
 
 AQUI = Path(__file__).resolve().parent
-DIST = AQUI.parent / "dist"
+# QAWEB_DIST: construir en otra carpeta (p. ej. si la copia de dist/ está abierta)
+DIST = Path(os.environ.get("QAWEB_DIST", AQUI.parent / "dist"))
 BUILD = AQUI.parent / "build"
 NOMBRE = "QA Web"
 
@@ -32,8 +34,8 @@ LEEME = """QA WEB - Revisión de páginas web
 CÓMO SE USA
 1. Haz doble clic en "QA Web.exe" (dentro de esta carpeta).
 2. Se abre en tu navegador. Escribe la dirección de la web y pulsa "Analizar".
-3. Se abre también una ventana negra: déjala abierta mientras uses QA Web.
-   Para salir, ciérrala.
+3. Para salir, cierra la pestaña o pulsa "Cerrar QA Web" (abajo a la izquierda).
+   Si dejas la pestaña abierta sin usarla, se pone en pausa y se reanuda al volver.
 
 ANTES DE DESCOMPRIMIR (si te ha llegado por correo, Teams o una descarga)
 Así Windows no muestra el aviso "Windows protegió su PC". Se hace una sola vez:
@@ -102,6 +104,7 @@ def main() -> int:
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
         "--name", NOMBRE, "--icon", str(ico),
+        "--noconsole",   # sin ventana negra: se cierra con la pestaña o con "Cerrar QA Web"
         "--add-data", f"{AQUI / 'app_qa.html'}{sep}.",
         "--collect-all", "playwright",   # incluye el driver de Playwright (node + scripts)
         # cosas del scraper (Scrapling) que están en el mismo entorno pero QA Web no usa
