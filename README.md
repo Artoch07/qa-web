@@ -28,7 +28,7 @@ python qa_web.py https://ejemplo.es/   # lo mismo por consola
 ```
 
 Pruebas: `python test_comprobaciones.py`, `python test_botones_manual.py`,
-`python test_actualizador.py`.
+`python test_actualizador.py`, `python test_enviar_formularios.py`.
 
 ## Publicar una versión nueva
 

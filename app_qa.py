@@ -39,6 +39,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 
 import actualizador
 import botones_manual
+import enviar_formularios
 import qa_web
 
 AQUI = Path(__file__).resolve().parent
@@ -384,7 +385,8 @@ def comparar(datos: dict) -> None:
 # Trabajo en segundo plano
 # ---------------------------------------------------------------------------
 
-def trabajar(url: str, max_paginas: int | None, inseguro: bool, sin_externas: bool, recorrido: bool):
+def trabajar(url: str, max_paginas: int | None, inseguro: bool, sin_externas: bool, recorrido: bool,
+             enviar: bool = False):
     def log(m: str):
         TRABAJO["log"].append(m)
 
@@ -401,7 +403,9 @@ def trabajar(url: str, max_paginas: int | None, inseguro: bool, sin_externas: bo
             return
         datos = {"id": id_, "url": url, "fecha": time.strftime("%Y-%m-%d %H:%M"),
                  "opciones": {"max_paginas": max_paginas, "inseguro": inseguro,
-                              "sin_externas": sin_externas, "recorrido": recorrido},
+                              "sin_externas": sin_externas, "recorrido": recorrido,
+                              "enviar_formularios": enviar},
+                 "tecnologia": res["tecnologia"], "formularios_enviados": [],
                  "n_paginas": res["n_paginas"], "n_urls": res["n_urls"],
                  "truncado": res["truncado"], "desglose": res["desglose"],
                  "fallos": [a_dict(x, "Fallo") for x in res["fallos"]]
@@ -418,6 +422,18 @@ def trabajar(url: str, max_paginas: int | None, inseguro: bool, sin_externas: bo
             for x in extra:
                 datos["fallos"].append({**a_dict(x, "Fallo"), "vista_en_recorrido": True})
                 log(f"  ¡Error del servidor visto en {x.pagina}! Añadido a los fallos.")
+        if enviar:   # mismo estado que el recorrido: así nada cierra ni actualiza la app a medias
+            TRABAJO["estado"] = "recorrido"
+            log(f"Enviando {min(len(res['formularios']), enviar_formularios.MAX_FORMULARIOS)} "
+                "formulario(s) con datos de prueba..." if res["formularios"] else "No hay formularios que enviar.")
+            if res["formularios"]:
+                datos["formularios_enviados"] = enviar_formularios.enviar_todos(res["formularios"], inseguro, log)
+            for h in datos["formularios_enviados"]:
+                if h["resultado"] != "ok":
+                    tipo = "Formulario: el envío falla" if h["resultado"] == "falla" else \
+                        "Formulario: no se pudo probar el envío"
+                    x = qa_web.nuevo_fallo(h["pagina"], tipo, f"El {h['nombre']}: {h['motivo']}", raw=h["firma"])
+                    datos["fallos"].append(a_dict(x, "Fallo" if h["resultado"] == "falla" else "Dudoso"))
         comparar(datos)
         guardar(datos)
         TRABAJO["estado"] = "hecho"
@@ -623,7 +639,7 @@ class Manejador(BaseHTTPRequestHandler):
             TRABAJO.update(estado="analizando", log=[], id=None)
         threading.Thread(target=trabajar, daemon=True, args=(
             url, max_paginas, bool(datos.get("inseguro")), bool(datos.get("sin_externas")),
-            bool(datos.get("recorrido", True)))).start()
+            bool(datos.get("recorrido", True)), bool(datos.get("enviar_formularios")))).start()
         self._json({"ok": True, "url": url})
 
 

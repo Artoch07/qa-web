@@ -25,7 +25,9 @@ MALO = """<html><head>
 <footer>© 2020 Empresa</footer></body></html>"""
 
 BUENO = f"""<html lang="es"><head><title>Inicio</title><meta name="description" content="Texto">
-<meta name="viewport" content="width=device-width"></head><body><h1>Hola</h1>
+<meta name="viewport" content="width=device-width">
+<meta property="og:title" content="Inicio"><meta property="og:image" content="/og.jpg">
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-ABC1234"></script></head><body><h1>Hola</h1>
 <img src="/a.jpg" alt="Foto"> <a href="/contacto">Contacto</a> <a href="mailto:hola@empresa.es">Escríbenos</a>
 <a href="tel:+34 925 54 06 31">Llamar</a> <a href="/aviso-legal">Aviso legal</a>
 <a href="/privacidad">Privacidad</a> <a href="/cookies">Cookies</a><footer>© {ANIO} Empresa</footer></body></html>"""
@@ -43,13 +45,76 @@ def test_pagina():
                 "Enlace a entorno de pruebas", "Accesibilidad: imágenes sin alt",
                 "Accesibilidad: enlaces sin texto", "Enlace tel:/mailto: mal formado",
                 "Contenido de ejemplo o sin procesar", "Pie: año de copyright desactualizado",
-                "Rendimiento: página lenta"}
+                "Rendimiento: página lenta", "Redes: faltan metadatos Open Graph",
+                "Analítica: página sin medición"}
     got = tipos_pagina(MALO, segundos=5)
     assert got == esperado, (got ^ esperado)
     assert tipos_pagina(BUENO) == set(), tipos_pagina(BUENO)
     assert q.buscar_error_servidor(BeautifulSoup(MALO, "lxml").get_text()).startswith("Warning:")
     soup = BeautifulSoup(BUENO, "lxml")
     assert q.enlaces_legales_que_faltan(q.extraer_recursos(soup, "https://web.es/")) == []
+
+
+FORMS = """<html><body>
+<form role="search"><input name="s"></form>
+<form class="woocommerce-cart"><input name="email"></form>
+<form id="login"><input name="log"><input type="password" name="pwd"></form>
+<form action="https://staging.otra.com/enviar"><input name="your-name" placeholder="Nombre">
+  <input type="email" name="your-email"><textarea name="mensaje"></textarea><button>Enviar</button></form>
+<form action="/ok"><label>Nombre <input name="nombre"></label><label for="m">Correo</label>
+  <input id="m" type="email" name="correo"><input name="hp_trampa" style="display:none">
+  <label><input type="checkbox" name="acepto" required> Acepto la política de privacidad</label>
+  <button>Enviar</button></form>
+</body></html>"""
+
+
+def test_formularios():
+    soup = BeautifulSoup(FORMS, "lxml")
+    fs = q.formularios(soup, "https://web.es/contacto")
+    assert [f["indice"] for f in fs] == [3, 4], "fuera buscador, carrito y acceso"
+    assert fs[1]["nombres"] == ["nombre", "correo", "acepto"], "sin el campo trampa"
+    malo = q.revisar_pagina(soup, "https://web.es/contacto", [], "web.es")
+    por_tipo = {f.tipo: f for f in malo if f.tipo.startswith(("Formulario", "Accesibilidad: campos"))}
+    assert set(por_tipo) == {"Formulario: envía a un sitio incorrecto", "Formulario: sin aceptación de privacidad",
+                             "Formulario: sin antispam visible",
+                             "Accesibilidad: campos de formulario sin etiqueta"}, sorted(por_tipo)
+    assert all(f.raw == fs[0]["firma"] for f in por_tipo.values()), "solo el formulario malo"
+    assert "your-name" in por_tipo["Accesibilidad: campos de formulario sin etiqueta"].detalle
+
+
+def test_tecnologia_y_analitica():
+    html = """<html><head><meta name="generator" content="WordPress 6.5.2">
+<link rel="stylesheet" href="/wp-content/plugins/contact-form-7/s.css?ver=5.9.3">
+<script src="/wp-content/plugins/elementor/a.js?ver=6.5.2"></script>
+<link rel="stylesheet" href="/wp-content/themes/astra/style.css?ver=4.6"></head><body>
+<script>(function(w,d,s,l,i){})(window,document,'script','dataLayer','GTM-AB12CD');
+gtag('config', 'UA-123456-1'); fbq('init', '987654321');
+(function(c,l,a,r,i,t,y){})(window, document, "clarity", "script", "abc123xyz");</script></body></html>"""
+    soup = BeautifulSoup(html, "lxml")
+    t = q.tecnologia(soup, q.extraer_recursos(soup, "https://web.es/"))
+    ficha = q.juntar_tecnologia([t], [q.analitica(html)])
+    assert ficha["cms"] == ["WordPress 6.5.2"] and ficha["tema"] == ["astra"]
+    assert ficha["plugins"] == [["contact-form-7", "5.9.3"], ["elementor", ""]], "6.5.2 es la de WordPress"
+    assert dict(ficha["analitica"]) == {"Google Tag Manager": "GTM-AB12CD", "Universal Analytics (obsoleto)":
+                                        "UA-123456-1", "Meta Pixel (Facebook)": "987654321",
+                                        "Microsoft Clarity": "abc123xyz"}, ficha["analitica"]
+    solo_ua = '<html><head><script>ga("create", "UA-1234-1")</script></head></html>'
+    assert "Analítica: Universal Analytics obsoleto" in tipos_pagina(solo_ua)
+
+
+class R:   # respuesta falsa para tiene_favicon
+    def __init__(self, status, texto="", ctype="text/html"):
+        self.status_code, self.text, self.content = status, texto, texto.encode()
+        self.headers = {"Content-Type": ctype}
+
+
+def test_favicon():
+    con_link = lambda u: R(200, '<link rel="shortcut icon" href="/f.png">')
+    assert q.tiene_favicon("https://web.es/", con_link)
+    soft404 = lambda u: R(200, "<html>No existe</html>")
+    assert not q.tiene_favicon("https://web.es/", soft404), "una página de error no es un icono"
+    ico = lambda u: R(200, "<html></html>") if u.endswith("/") else R(200, "\x00\x00\x01", "image/x-icon")
+    assert q.tiene_favicon("https://web.es/", ico)
 
 
 class Web(http.server.SimpleHTTPRequestHandler):
@@ -89,7 +154,7 @@ def test_sitio():
             for t in ("Indexación: robots.txt bloquea toda la web", "SEO: no hay sitemap.xml",
                       "SEO: página 404 devuelve 200", "Seguridad: la web no usa https",
                       "Legal: falta página obligatoria", "SEO: título duplicado",
-                      "Enlace interno con redirección"):
+                      "Enlace interno con redirección", "Favicon: la web no tiene"):
                 assert t in todos, (t, sorted(todos))
             assert todos["SEO: título duplicado"].gravedad == "Aviso"
             assert todos["Indexación: robots.txt bloquea toda la web"].gravedad == "Fallo"
@@ -146,6 +211,9 @@ def test_sitemap_y_todas_las_paginas():
 
 if __name__ == "__main__":
     test_pagina()
+    test_formularios()
+    test_tecnologia_y_analitica()
+    test_favicon()
     test_sitio()
     test_sitemap_y_todas_las_paginas()
     print("OK: todas las comprobaciones funcionan")

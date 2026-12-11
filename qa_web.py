@@ -276,6 +276,29 @@ LEGALES = {  # página obligatoria (LSSI/RGPD) -> patrón en el texto o la URL d
     "política de privacidad": r"privacidad|privacy|protecci[oó]n[\s_-]*de[\s_-]*datos",
     "política de cookies": r"cookie",
 }
+# Analítica: nombre -> patrón; el grupo 1 (si lo hay) es el identificador de la cuenta.
+# Se busca en el HTML tal cual llega: lo que se inyecta después con JavaScript no se ve.
+ANALITICA = {
+    "Google Tag Manager": r"googletagmanager\.com/gtm\.js\?id=(GTM-[A-Z0-9]+)|['\"](GTM-[A-Z0-9]{4,})['\"]",
+    "Google Analytics 4": r"googletagmanager\.com/gtag/js\?id=(G-[A-Z0-9]+)|"
+                          r"gtag\(\s*['\"]config['\"]\s*,\s*['\"](G-[A-Z0-9]+)",
+    "Universal Analytics (obsoleto)": r"['\"](UA-\d{4,10}-\d{1,4})['\"]",
+    "Google Ads": r"['\"](AW-\d{6,})['\"]",
+    "Meta Pixel (Facebook)": r"fbq\(\s*['\"]init['\"]\s*,\s*['\"](\d+)|connect\.facebook\.net/[\w_]+/fbevents\.js",
+    "Microsoft Clarity": r"clarity\.ms/tag/([a-z0-9]{6,})|['\"]clarity['\"]\s*,\s*['\"]script['\"]\s*,\s*['\"]([a-z0-9]{6,})",
+    "Hotjar": r"hjid\s*:\s*(\d+)|static\.hotjar\.com",
+    "LinkedIn Insight": r"_linkedin_partner_id\s*=\s*['\"]?(\d+)|snap\.licdn\.com",
+    "TikTok Pixel": r"analytics\.tiktok\.com",
+    "Matomo": r"matomo\.js|piwik\.js",
+}
+RE_ANALITICA = {n: re.compile(p) for n, p in ANALITICA.items()}
+RE_CAPTCHA = re.compile(r"g-recaptcha|grecaptcha|recaptcha/api|hcaptcha|cf-turnstile|challenges\.cloudflare\.com",
+                        re.I)
+# Campos trampa (honeypot) de los plugins de formularios: invisibles para las personas
+RE_HONEYPOT = re.compile(r"honeypot|hp[_-]|[_-]hp\b|ak_hp|wpforms\[hp\]|nf-field-hp|address_2_hp", re.I)
+RE_DATOS_PERSONALES = re.compile(r"e-?mail|correo|tel[eé]fono|\btel\b|phone|m[oó]vil|nombre|\bname\b|apellido",
+                                 re.I)
+RE_PRIVACIDAD = re.compile(r"privacidad|privacy|protecci[oó]n de datos|datos personales|rgpd|gdpr", re.I)
 SEGUNDOS_LENTA = 3.0
 BYTES_IMAGEN_PESADA = 1024 * 1024
 
@@ -316,13 +339,35 @@ USUARIO_TIPO = {
     "Rendimiento: imagen muy pesada": "La imagen tarda en cargar, sobre todo en el móvil, y gasta datos.",
     "Enlace interno con redirección": "Funciona, pero pasa por una redirección: más lento y peor para el SEO.",
     "Pie: año de copyright desactualizado": "Se ve un año antiguo (o futuro) en el pie: da imagen de web abandonada.",
+    "Favicon: la web no tiene": "La pestaña del navegador y los favoritos salen con un icono genérico en "
+                                "vez del logo.",
+    "Redes: faltan metadatos Open Graph": "Al compartir la página en WhatsApp, LinkedIn o Facebook sale sin "
+                                          "imagen o con un título y texto que elige la red social.",
+    "Analítica: página sin medición": "No se nota al navegar, pero las visitas a esta página no se miden: "
+                                      "no habrá datos de ella en Analytics.",
+    "Analítica: Universal Analytics obsoleto": "Ese código de Google dejó de medir en 2023: si es la única "
+                                               "analítica, la web no está midiendo nada.",
+    "Formulario: sin aceptación de privacidad": "El formulario pide datos personales sin casilla ni texto de "
+                                                "privacidad: obligatorio por el RGPD.",
+    "Formulario: envía a un sitio incorrecto": "Al enviar, los datos van a una web de pruebas o sin cifrar "
+                                               "(http): se pierden o el navegador avisa de que no es seguro.",
+    "Formulario: sin antispam visible": "No se ve captcha ni campo trampa: puede llegar spam. Puede que lo "
+                                        "filtre el servidor (p. ej. Akismet), que desde fuera no se ve.",
+    "Accesibilidad: campos de formulario sin etiqueta": "Los lectores de pantalla no dicen qué hay que escribir "
+                                                        "en esos campos.",
+    "Formulario: el envío falla": "El usuario rellena el formulario y no llega: el contacto se pierde.",
+    "Formulario: no se pudo probar el envío": "No se ha podido enviar solo: pruébalo a mano.",
 }
 GRAVEDAD_TIPO = {t: AVISO for t in (
     "SEO: falta meta description", "SEO: título duplicado", "SEO: descripción duplicada",
     "SEO: no hay sitemap.xml", "SEO: página 404 devuelve 200", "Accesibilidad: imágenes sin alt",
     "Accesibilidad: enlaces sin texto", "Accesibilidad: falta idioma (lang)",
     "Móvil: falta meta viewport", "Rendimiento: página lenta", "Rendimiento: imagen muy pesada",
-    "Enlace interno con redirección", "Pie: año de copyright desactualizado")}
+    "Enlace interno con redirección", "Pie: año de copyright desactualizado",
+    "Favicon: la web no tiene", "Redes: faltan metadatos Open Graph", "Analítica: página sin medición",
+    "Analítica: Universal Analytics obsoleto", "Formulario: sin antispam visible",
+    "Accesibilidad: campos de formulario sin etiqueta")}
+TIPOS_ENVIO = {"Formulario: el envío falla", "Formulario: no se pudo probar el envío"}
 
 
 def nuevo_fallo(pagina: str, tipo: str, detalle: str, paginas=None, raw: str = "") -> Fallo:
@@ -344,6 +389,96 @@ def es_entorno_pruebas(url: str) -> bool:
     h = (urlparse(url).hostname or "").lower()
     return (h in ("localhost", "127.0.0.1", "0.0.0.0") or h.endswith((".local", ".test", ".localhost"))
             or bool(re.match(r"^(staging|stage|dev|test|pre|preprod|desarrollo|pruebas)\.", h)))
+
+
+def analitica(html: str) -> dict[str, set[str]]:
+    """Herramientas de analítica del HTML -> identificadores de cuenta encontrados."""
+    out: dict[str, set[str]] = {}
+    for nombre, rx in RE_ANALITICA.items():
+        for m in rx.finditer(html):
+            out.setdefault(nombre, set()).update(g for g in m.groups() if g)
+    return out
+
+
+def tecnologia(soup: BeautifulSoup, recursos: list[Recurso]) -> dict:
+    """CMS, tema y plugins que se ven desde fuera (rutas de sus archivos y meta generator)."""
+    gen = [m.get("content", "").strip() for m in soup.find_all("meta", attrs={"name": re.compile("^generator$", re.I)})]
+    temas, plugins = set(), {}
+    for r in recursos:
+        if m := re.search(r"/wp-content/themes/([^/?#]+)/", r.url):
+            temas.add(m.group(1))
+        if m := re.search(r"/wp-content/plugins/([^/?#]+)/", r.url):
+            v = re.search(r"[?&]ver=([\w.\-]+)", r.url)
+            plugins.setdefault(m.group(1), set()).update([v.group(1)] if v else [])
+    if any("cdn.shopify.com" in r.url for r in recursos):
+        gen.append("Shopify")
+    return {"cms": {g for g in gen if g}, "tema": temas, "plugins": plugins}
+
+
+def juntar_tecnologia(partes: list[dict], analiticas: list[dict]) -> dict:
+    """Une lo visto en cada página en una ficha para el informe (listas, para el JSON)."""
+    cms = set().union(*(p["cms"] for p in partes)) if partes else set()
+    temas = set().union(*(p["tema"] for p in partes)) if partes else set()
+    plugins: dict[str, set] = {}
+    for p in partes:
+        for k, v in p["plugins"].items():
+            plugins.setdefault(k, set()).update(v)
+    # ?ver= igual a la versión de WordPress es la del núcleo, no la del plugin
+    nucleo = {m.group(1) for g in cms if (m := re.match(r"WordPress ([\d.]+)", g))}
+    medicion: dict[str, set] = {}
+    for a in analiticas:
+        for k, v in a.items():
+            medicion.setdefault(k, set()).update(v)
+    return {"cms": sorted(cms), "tema": sorted(temas),
+            "plugins": [[k, ", ".join(sorted(v - nucleo))] for k, v in sorted(plugins.items())],
+            "analitica": [[k, ", ".join(sorted(v))] for k, v in sorted(medicion.items())]}
+
+
+def formularios(soup: BeautifulSoup, url: str) -> list[dict]:
+    """Formularios que piden datos personales (contacto, presupuesto, newsletter...). Fuera
+    quedan buscadores, accesos con contraseña y carrito/pago de las tiendas."""
+    out = []
+    for i, f in enumerate(soup.find_all("form")):
+        campos = [c for c in f.find_all(["input", "textarea", "select"])
+                  if (c.get("type") or "text").lower() not in ("hidden", "submit", "button", "image", "reset")]
+        tipos = {(c.get("type") or c.name).lower() for c in campos}
+        nombres = [c.get("name") or c.get("id") or "" for c in campos]
+        clases = " ".join(f.get("class") or []) + " " + (f.get("action") or "") + " " + (f.get("id") or "")
+        if ("password" in tipos or "search" in tipos or f.get("role") == "search"
+                or set(nombres) & {"s", "q", "search"}
+                or re.search(r"cart|checkout|carrito|woocommerce|login|search", clases, re.I)):
+            continue
+        if not ({"email", "tel"} & tipos or any(RE_DATOS_PERSONALES.search(n) for n in nombres)):
+            continue
+        visibles = [n for n in nombres if n and not RE_HONEYPOT.search(n)]
+        out.append({"indice": i, "form": f, "campos": campos, "nombres": visibles,
+                    "firma": f"{f.get('action') or ''}|{','.join(visibles)}",
+                    "nombre": "formulario con campos " + ", ".join(visibles[:5]) + ("…" if len(visibles) > 5 else ""),
+                    "action": urljoin(url, f.get("action") or url)})
+    return out
+
+
+def revisar_formulario(x: dict, url: str, base: str, html: str, ids_con_label: set) -> list[tuple]:
+    """(tipo, detalle) de un formulario, sin enviarlo."""
+    out, f, nombre = [], x["form"], x["nombre"]
+    if es_entorno_pruebas(x["action"]) and host_base(x["action"]) != base:
+        out.append(("Formulario: envía a un sitio incorrecto", f"El {nombre} envía a {x['action']}"))
+    elif url.startswith("https://") and x["action"].startswith("http://"):
+        out.append(("Formulario: envía a un sitio incorrecto", f"El {nombre} envía sin cifrar a {x['action']}"))
+    casillas = [c for c in x["campos"] if (c.get("type") or "").lower() == "checkbox"]
+    if not casillas and not RE_PRIVACIDAD.search(f.get_text(" ") + " ".join(a.get("href", "") for a in f.find_all("a"))):
+        out.append(("Formulario: sin aceptación de privacidad", f"El {nombre} no tiene casilla ni texto de privacidad"))
+    honeypot = any(RE_HONEYPOT.search(c.get("name") or "") for c in f.find_all("input"))
+    if not honeypot and not RE_CAPTCHA.search(html):
+        out.append(("Formulario: sin antispam visible", f"El {nombre} no tiene captcha ni campo trampa visible"))
+    sin = [c.get("name") or c.get("type") or c.name for c in x["campos"]
+           if not (c.get("aria-label") or c.get("aria-labelledby") or c.get("title")
+                   or c.find_parent("label") or (c.get("id") and c["id"] in ids_con_label))
+           and (c.get("type") or "").lower() not in ("checkbox", "radio")
+           and not RE_HONEYPOT.search(c.get("name") or "")]
+    if sin:
+        out.append(("Accesibilidad: campos de formulario sin etiqueta", f"En el {nombre}: {_ejemplos(sin)}"))
+    return out
 
 
 def revisar_pagina(soup: BeautifulSoup, url: str, recursos: list[Recurso], base: str,
@@ -415,6 +550,23 @@ def revisar_pagina(soup: BeautifulSoup, url: str, recursos: list[Recurso], base:
             f"El pie dice © {max(anios)} y estamos en {actual}")
     if segundos > SEGUNDOS_LENTA:
         add("Rendimiento: página lenta", f"El servidor tardó {segundos:.1f} s en responder")
+
+    faltan = [p for p in ("og:title", "og:image")
+              if not soup.find("meta", attrs={"property": p, "content": re.compile(r"\S")})]
+    if faltan:
+        add("Redes: faltan metadatos Open Graph", "Falta " + " y ".join(faltan))
+    html = str(soup)
+    medicion = analitica(html)
+    if not medicion:
+        add("Analítica: página sin medición", "No hay ninguna herramienta de analítica en el HTML "
+            "(Google Analytics, Tag Manager, Meta Pixel, Clarity…)")
+    elif set(medicion) == {"Universal Analytics (obsoleto)"}:
+        ids = ", ".join(sorted(medicion["Universal Analytics (obsoleto)"]))
+        add("Analítica: Universal Analytics obsoleto", f"Solo hay Universal Analytics ({ids}), que ya no mide")
+    con_label = {l["for"] for l in soup.find_all("label", attrs={"for": True})}
+    for x in formularios(soup, url):
+        for tipo, detalle in revisar_formulario(x, url, base, html, con_label):
+            add(tipo, detalle, x["firma"])
     return out
 
 
@@ -471,10 +623,26 @@ def revisar_sitio(inicio: str, sesion: requests.Session, verify: bool, timeout: 
             out.append(nuevo_fallo(inicio, "Seguridad: http no redirige a https",
                                    f"http://{p.netloc}/ se queda en http"))
 
+    if not tiene_favicon(inicio, get):
+        out.append(nuevo_fallo(inicio, "Favicon: la web no tiene",
+                               "Ni <link rel=\"icon\"> en la portada ni /favicon.ico"))
+
     for falta in enlaces_legales_que_faltan(recursos):
         out.append(nuevo_fallo(inicio, "Legal: falta página obligatoria",
                                f"No hay ningún enlace a «{falta}» en las páginas analizadas"))
     return out
+
+
+def tiene_favicon(inicio: str, get) -> bool:
+    """<link rel=icon> en la portada, o un /favicon.ico que sea una imagen (no una página de error)."""
+    r = get(inicio)
+    if r is not None and r.status_code < 400:
+        if any("icon" in " ".join(l.get("rel") or []).lower() for l in BeautifulSoup(r.text, "lxml").find_all("link")):
+            return True
+    p = urlparse(inicio)
+    r = get(f"{p.scheme}://{p.netloc}/favicon.ico")
+    return (r is not None and r.status_code == 200 and r.content[:1] != b"<"
+            and "html" not in r.headers.get("Content-Type", "").lower())
 
 
 def agrupar(fallos: list[Fallo]) -> list[Fallo]:
@@ -680,6 +848,10 @@ def rastrear(inicio: str, max_paginas: int | None, delay: float, sesion: request
         recursos = extraer_recursos(soup, r.url)
         segundos = r.elapsed.total_seconds()
         paginas[url] = {"recursos": recursos, "titulo": _titulo(soup), "descripcion": _descripcion(soup),
+                        "tecnologia": tecnologia(soup, recursos), "analitica": analitica(r.text),
+                        "formularios": [{"pagina": url, "indice": x["indice"], "firma": x["firma"],
+                                         "nombre": x["nombre"], "nombres": x["nombres"]}
+                                        for x in formularios(soup, url)],
                         "fallos": analizar_pagina(soup, url, recursos, base, segundos,
                                                   r.headers.get("X-Robots-Tag", ""))}
         log(f"  [{len(paginas):>3}] {url}  (en cola: {len(cola)})")
@@ -784,7 +956,7 @@ USUARIO_ERROR_SERVIDOR = ("En lugar del contenido, el usuario ve un mensaje de e
 
 TIPOS_SITIO = {"Indexación: robots.txt bloquea toda la web", "SEO: no hay sitemap.xml",
                "SEO: página 404 devuelve 200", "Seguridad: la web no usa https",
-               "Seguridad: http no redirige a https"}
+               "Seguridad: http no redirige a https", "Favicon: la web no tiene"}
 
 
 def _cargar(sesion: requests.Session, url: str, verify: bool, timeout: float):
@@ -847,6 +1019,12 @@ def recomprobar(tipo: str, detalle: str, raw: str, paginas: list[str], inseguro:
 
     def resultado() -> dict:
         return {"corregido": not siguen, "siguen": siguen, "motivos": motivos}
+
+    if tipo in TIPOS_ENVIO:   # comprobarlo es volver a mandar un correo al cliente
+        for p in paginas:
+            sigue(p, "Para comprobarlo hay que enviarlo otra vez: pruébalo a mano o analiza con "
+                     "«Enviar formularios de prueba»")
+        return resultado()
 
     if tipo in TIPOS_SITIO:
         for f in revisar_sitio(paginas[0], sesion, verify, timeout, []):
@@ -932,9 +1110,22 @@ def _linea(x: Fallo) -> str:
     return l
 
 
+def texto_tecnologia(ficha: dict) -> list[str]:
+    l = ["### Tecnología y medición (lo que se ve desde fuera)", ""]
+    l.append(f"- CMS: {', '.join(ficha['cms']) or 'no se identifica'}")
+    if ficha["tema"]:
+        l.append(f"- Tema: {', '.join(ficha['tema'])}")
+    l.append(f"- Plugins ({len(ficha['plugins'])}): "
+             + (", ".join(f"{n} {v}".strip() for n, v in ficha["plugins"]) or "ninguno visible"))
+    l.append("- Analítica: " + ("; ".join(f"{n} {v}".strip() for n, v in ficha["analitica"])
+                                or "ninguna en el HTML"))
+    return l + [""]
+
+
 def generar_informe(fallos: list[Fallo], dudosos: list[Fallo], url: str, n_paginas: int,
                     n_urls: int, truncado: bool, salida: Path,
-                    desglose: dict[str, int] | None = None, avisos: list[Fallo] | None = None) -> str:
+                    desglose: dict[str, int] | None = None, avisos: list[Fallo] | None = None,
+                    ficha: dict | None = None) -> str:
     avisos = avisos or []
     salida.mkdir(parents=True, exist_ok=True)
 
@@ -961,6 +1152,8 @@ def generar_informe(fallos: list[Fallo], dudosos: list[Fallo], url: str, n_pagin
         lineas += [f"| {c} | {n} |" for c, n in desglose.items() if n]
         lineas.append(f"| **Total** | **{sum(desglose.values())}** |")
         lineas.append("")
+    if ficha:
+        lineas += texto_tecnologia(ficha)
     if truncado:
         lineas.append("- AVISO: se alcanzó el límite de páginas; quedan páginas sin analizar.")
     lineas.append("")
@@ -1157,13 +1350,19 @@ def analizar(url_inicio: str, max_paginas: int | None = None, delay: float = 0.3
     avisos = [f for f in fallos if f.gravedad == AVISO]
     fallos = [f for f in fallos if f.gravedad != AVISO]
 
+    ficha = juntar_tecnologia([d["tecnologia"] for d in paginas.values()],
+                              [d["analitica"] for d in paginas.values()])
+    unicos: dict[str, dict] = {}
+    for d in paginas.values():
+        for x in d["formularios"]:
+            unicos.setdefault(x["firma"], x)
     generar_informe(fallos, dudosos, url_inicio, len(paginas), len(urls_unicas), truncado,
-                    salida, desglose, avisos)
+                    salida, desglose, avisos, ficha)
     log("")
     log(resumen_corto(fallos, dudosos, len(paginas), len(urls_unicas), salida, desglose, avisos))
     return {"fallos": fallos, "dudosos": dudosos, "avisos": avisos, "n_paginas": len(paginas),
             "n_urls": len(urls_unicas), "truncado": truncado, "desglose": desglose,
-            "salida": salida}
+            "salida": salida, "tecnologia": ficha, "formularios": list(unicos.values())}
 
 
 if __name__ == "__main__":

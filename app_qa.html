@@ -193,7 +193,7 @@ th{font-size:11.5px;color:var(--sub);text-transform:uppercase;letter-spacing:.04
   <!-- Formulario -->
   <section id="vNuevo" class="panel hero">
     <h1>¿Qué web revisamos?</h1>
-    <div class="sub">Enlaces e imágenes rotos, errores del servidor, lorem ipsum y encabezados, con un recorrido visual por lo más importante.</div>
+    <div class="sub">Enlaces e imágenes rotos, errores 404 y redirecciones, SEO e indexación, formularios, analítica, plugins y favicon, con un recorrido visual por lo más importante.</div>
     <form id="form" class="campo">
       <input id="url" placeholder="https://tu-web.es/" aria-label="URL de la web" autocomplete="url" required>
       <button class="btn p" id="go">Analizar</button>
@@ -202,6 +202,7 @@ th{font-size:11.5px;color:var(--sub);text-transform:uppercase;letter-spacing:.04
       <label class="opt"><input type="checkbox" id="inseguro"> Certificado autofirmado</label>
       <label class="opt"><input type="checkbox" id="sinext"> Sin enlaces externos</label>
       <label class="opt"><input type="checkbox" id="rec" checked> Recorrido visual</label>
+      <label class="opt" title="Envía de verdad cada formulario con datos de prueba: al cliente le llegan los correos"><input type="checkbox" id="envform"> Enviar formularios de prueba</label>
     </div>
     <div class="ayuda">
       <div><b>🔗 Enlaces y recursos</b>Comprueba cada enlace, imagen, CSS y JS de todas las páginas.</div>
@@ -294,11 +295,14 @@ $('#btnNuevo').onclick = () => { actual = null; mostrar(estadoTrabajo === 'anali
 
 $('#form').onsubmit = e => {
   e.preventDefault();
+  const enviar = $('#envform').checked;
+  if (enviar && !confirm('Se enviará de verdad cada formulario de la web (hasta 10) con datos de prueba.\n'
+      + 'Al cliente le llegarán esos correos o contactos. ¿Seguir?')) return;
   lanzar({url:$('#url').value, inseguro:$('#inseguro').checked,
-          sin_externas:$('#sinext').checked, recorrido:$('#rec').checked});
+          sin_externas:$('#sinext').checked, recorrido:$('#rec').checked, enviar_formularios:enviar});
 };
 
-function reanalizar(d){ lanzar({url:d.url, ...d.opciones, max_paginas:null}); }   // siempre todas las páginas
+function reanalizar(d){ lanzar({url:d.url, ...d.opciones, max_paginas:null, enviar_formularios:false}); }   // siempre todas las páginas
 
 async function lanzar(op){
   const r = await post('/api/analizar', op), j = await r.json();
@@ -373,6 +377,7 @@ function pintar(){
     <div class="kpi v"><div class="n">${corr}</div><div class="l">corregidos (recomprobados)</div></div>
     <div class="kpi"><div class="n" style="color:#64748b">${dud}</div><div class="l">dudosos, revisar a mano</div></div>
   </div>
+  ${fichaTecnologia(d)}
   <div class="tabs" role="tablist">
     ${[['recorrido', '🎯 Recorrido', d.recorrido.length], ['fallos', '📋 Todos los fallos', fs.length], ['botones', '🖱 Botones a mano', '']].map(([k, t, n]) =>
       `<button class="tab ${pestana === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${pestana === k}">${t}${n !== '' ? `<span class="cn">${n}</span>` : ''}</button>`).join('')}
@@ -381,6 +386,24 @@ function pintar(){
   $('#btnRe').onclick = () => reanalizar(d);
   $('#vRes').querySelectorAll('.tab').forEach(b => b.onclick = () => { pestana = b.dataset.tab; pintar(); });
   ({recorrido: pintarTour, fallos: pintarFallos, botones: pintarPanelBotones})[pestana]();
+}
+
+/* CMS, plugins, analítica y formularios enviados (los análisis antiguos no lo tienen) */
+function fichaTecnologia(d){
+  const t = d.tecnologia, env = d.formularios_enviados || [];
+  if (!t) return '';
+  const lista = xs => xs.map(([n, v]) => `<li>${esc(n)}${v ? ` <span class="sub">${esc(v)}</span>` : ''}</li>`).join('');
+  const ico = {ok: '✔', falla: '✖', dudoso: '?'};
+  return `<div class="panel" style="margin-top:14px"><details><summary><b>🧩 Tecnología, analítica y formularios</b>
+    <span class="sub"> · ${t.cms.length ? esc(t.cms.join(', ')) : 'CMS sin identificar'} · ${t.plugins.length} plugins · ${t.analitica.length ? esc(t.analitica.map(a => a[0]).join(', ')) : 'sin analítica'}</span></summary>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin-top:12px;font-size:13.5px">
+      <div><b>CMS y tema</b><ul>${lista(t.cms.map(c => [c, '']))}${lista(t.tema.map(x => ['Tema: ' + x, '']))}${t.cms.length || t.tema.length ? '' : '<li>No se identifica</li>'}</ul></div>
+      <div><b>Plugins (${t.plugins.length})</b><ul>${lista(t.plugins) || '<li>Ninguno visible</li>'}</ul></div>
+      <div><b>Analítica y medición</b><ul>${lista(t.analitica) || '<li>Ninguna en el HTML</li>'}</ul></div>
+      ${d.opciones.enviar_formularios ? `<div><b>Formularios enviados (${env.length})</b><ul>${env.map(h => `<li>${ico[h.resultado]} ${esc(h.nombre)} <span class="sub">${esc(h.motivo)}</span></li>`).join('') || '<li>No había formularios</li>'}</ul></div>` : ''}
+    </div>
+    <div class="sub" style="margin-top:8px;font-size:12px">Solo se ve lo que está en el código de la página: plugins sin archivos públicos o analítica que se carga después con JavaScript pueden no aparecer.</div>
+  </details></div>`;
 }
 
 /* botón de recomprobar, igual en el recorrido y en la lista */
