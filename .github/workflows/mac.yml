@@ -1,0 +1,39 @@
+# Construye QA Web para Mac (desde Windows no se puede) y la añade a cada Release.
+# A mano (Actions > Mac > Run workflow) solo la construye y la deja en "Artifacts" para probarla.
+name: Mac
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-latest   # Apple Silicon: la app no funciona en Mac con Intel
+    env:
+      QAWEB_DIST: ${{ github.workspace }}/dist
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller pillow
+      - run: python test_actualizador.py
+      - run: python construir_programa.py
+      - name: Comprobar que arranca
+        run: |
+          "dist/QA Web.app/Contents/MacOS/QA Web" --sin-navegador --puerto 8799 &
+          for i in $(seq 30); do curl -sf http://127.0.0.1:8799/ >/dev/null && ok=1 && break; sleep 2; done
+          kill %1 || true
+          [ "$ok" = 1 ] || { cat ~/Documents/"QA Web"/registro.log 2>/dev/null; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QA-Web-mac
+          path: dist/QA Web-mac.tar.gz
+      - if: github.event_name == 'release'
+        run: gh release upload "${{ github.event.release.tag_name }}" "dist/QA Web-mac.tar.gz" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

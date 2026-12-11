@@ -7,15 +7,19 @@ construir_programa.py - Empaqueta la app en un programa de Windows para quien no
                                               # (las copias instaladas se actualizan solas)
 
 Genera dist/QA Web/ (con "QA Web.exe") y dist/QA Web.zip, listo para pasar.
+En un Mac genera dist/QA Web.app y dist/QA Web-mac.tar.gz (lo hace GitHub solo al publicar:
+.github/workflows/mac.yml; desde Windows no se puede construir la de Mac).
 Necesita: pip install pyinstaller pillow.  Vuelve a ejecutarlo tras cada cambio en la app.
 
-El programa no lleva navegador: usa el Microsoft Edge que ya trae Windows.
+El programa no lleva navegador: usa el Chrome o el Edge que ya tenga el ordenador.
 """
 
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -61,6 +65,35 @@ CONSEJO
 Haz clic derecho en "QA Web.exe" > "Enviar a" > "Escritorio (crear acceso
 directo)" para tenerlo a mano. No muevas el .exe fuera de esta carpeta: necesita
 los archivos que lo acompañan.
+"""
+
+LEEME_MAC = """QA WEB - Revisión de páginas web
+================================
+
+INSTALARLA (una sola vez)
+1. Haz doble clic en "QA Web-mac.tar.gz" si aún no está descomprimido.
+2. Arrastra "QA Web" a la carpeta Aplicaciones. Ábrela siempre desde ahí:
+   si no, no se puede actualizar sola.
+3. La primera vez, el Mac dice que no puede comprobar el desarrollador (el programa
+   no está firmado por Apple). Pulsa "Aceptar" y luego:
+   Ajustes del Sistema > Privacidad y seguridad > abajo del todo, "Abrir igualmente".
+   Vuelve a abrirla y confirma con "Abrir". No vuelve a preguntarlo.
+4. Si pregunta si QA Web puede acceder a la carpeta Documentos, pulsa "Permitir":
+   ahí guarda los análisis.
+
+CÓMO SE USA
+1. Abre QA Web (desde Aplicaciones o Launchpad).
+2. Se abre en tu navegador. Escribe la dirección de la web y pulsa "Analizar".
+3. Para salir, cierra la pestaña o pulsa "Cerrar QA Web" (abajo a la izquierda).
+   No sale en el Dock: funciona por detrás mientras la pestaña esté abierta.
+
+NECESITA
+Google Chrome o Microsoft Edge instalado (con Safari solo no puede revisar las webs),
+y un Mac con chip Apple (M1 o posterior).
+
+DÓNDE SE GUARDAN LOS ANÁLISIS
+En Documentos > QA Web. Desde la propia aplicación puedes abrirlos, volver a
+analizar, descargar el Excel o el informe y eliminarlos.
 """
 
 
@@ -112,6 +145,8 @@ def main() -> int:
         "--distpath", str(DIST), "--workpath", str(BUILD), "--specpath", str(BUILD),
         str(AQUI / "app_qa.py"),
     ], check=True, cwd=AQUI)
+    if sys.platform == "darwin":
+        return empaquetar_mac()
     carpeta = DIST / NOMBRE
     # shortcut: el hook de playwright arrastra el driver de patchright (104 MB) como datos
     # aunque el módulo está excluido; con un entorno solo para QA Web no haría falta
@@ -122,6 +157,26 @@ def main() -> int:
     print(f"\nListo: {carpeta}  ({tam:.0f} MB)\nPara pasar: {zip_}  ({Path(zip_).stat().st_size / 1048576:.0f} MB)"
           f"\nVersión: {actualizador.VERSION}")
     return publicar(Path(zip_)) if "--publicar" in sys.argv else 0
+
+
+def empaquetar_mac() -> int:
+    """El .app sin icono en el Dock (sin ventana; si no, saldría como "no responde"),
+    vuelto a firmar (sin firma de Apple) y en .tar.gz junto al LÉEME."""
+    app = DIST / f"{NOMBRE}.app"
+    plist = app / "Contents" / "Info.plist"
+    datos = plistlib.loads(plist.read_bytes())
+    datos.update(LSUIElement=True, CFBundleShortVersionString=actualizador.VERSION,
+                 CFBundleVersion=actualizador.VERSION)
+    plist.write_bytes(plistlib.dumps(datos))
+    subprocess.run(["codesign", "--force", "--deep", "-s", "-", str(app)], check=True)
+    leeme = DIST / "LÉEME.txt"   # fuera del .app: dentro rompería la firma
+    leeme.write_text(LEEME_MAC, encoding="utf-8")
+    paquete = DIST / f"{NOMBRE}-mac.tar.gz"
+    with tarfile.open(paquete, "w:gz") as t:   # tarfile guarda los enlaces y permisos del .app
+        t.add(app, arcname=app.name)
+        t.add(leeme, arcname=leeme.name)
+    print(f"\nListo: {paquete}  ({paquete.stat().st_size / 1048576:.0f} MB)\nVersión: {actualizador.VERSION}")
+    return 0
 
 
 if __name__ == "__main__":

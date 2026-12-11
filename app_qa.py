@@ -570,7 +570,7 @@ class Manejador(BaseHTTPRequestHandler):
             if TRABAJO["estado"] in ("analizando", "recorrido") or BOTONES["estado"] == "activo":
                 return self._json({"error": "Hay un análisis en marcha: espera a que termine"}, 409)
             try:
-                actualizador.instalar(info["url"], Path(sys.executable).parent, os.getpid(),
+                actualizador.instalar(info["url"], actualizador.carpeta_programa(), os.getpid(),
                                       OPCIONES)
             except Exception as exc:   # sin internet, sin permisos, zip malo...: nada tocado
                 return self._json({"error": f"No se pudo actualizar: {exc}"}, 500)
@@ -702,7 +702,7 @@ def recordar_al_arrancar(si: bool) -> None:
     iniciar sesión: si se apaga el ordenador con QA Web abierta y el navegador restaura la
     pestaña, el programa ya estará esperándola. Al cerrarse bien, lo borra.
     """
-    if not EMPAQUETADO:
+    if not EMPAQUETADO or sys.platform != "win32":   # shortcut: en Mac no se reabre al iniciar sesión
         return
     try:
         import winreg
@@ -757,7 +757,7 @@ def main() -> None:
     args = ap.parse_args()
     if args.completar_actualizacion:
         destino, pid = args.completar_actualizacion
-        actualizador.completar(Path(sys.executable).parent, Path(destino), int(pid),
+        actualizador.completar(actualizador.carpeta_programa(), Path(destino), int(pid),
                                opciones_de(args))
         return
     OPCIONES[:] = opciones_de(args)

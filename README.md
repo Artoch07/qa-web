@@ -12,6 +12,10 @@ a mano y descarga del informe en Excel y Markdown.
 3. Doble clic en **QA Web.exe**. Se abre en el navegador.
 
 Necesita Windows 10/11 y Chrome o Edge. Los análisis se guardan en `Documentos\QA Web`.
+
+**En Mac** (con chip Apple, M1 o posterior): descarga `QA.Web-mac.tar.gz`, ábrelo y arrastra
+**QA Web** a Aplicaciones. La primera vez: Ajustes del Sistema > Privacidad y seguridad >
+**Abrir igualmente**. Más detalles en el `LÉEME.txt` que lo acompaña.
 Cuando hay una versión nueva, la propia app lo avisa (o pulsa **Buscar actualizaciones**
 en la barra lateral) y se actualiza sola.
 
@@ -32,7 +36,8 @@ Pruebas: `python test_comprobaciones.py`, `python test_botones_manual.py`,
 2. `python construir_programa.py --publicar` (necesita `pip install pyinstaller pillow`
    y la herramienta `gh` con la sesión iniciada).
 
-Las copias instaladas lo detectan al abrirse y se actualizan con un clic.
+Al publicar, GitHub construye también la versión de Mac y la añade a la Release
+(`.github/workflows/mac.yml`, tarda unos minutos). Las copias instaladas lo detectan al abrirse y se actualizan con un clic.
 
 ## Seguridad
 

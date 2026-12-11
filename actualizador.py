@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import zipfile
@@ -28,7 +29,11 @@ REPO = "Artoch07/qa-web"
 # Variables de entorno solo para las pruebas (un GitHub falso en local)
 REPO = os.environ.get("QAWEB_REPO", REPO)
 API = os.environ.get("QAWEB_API", "https://api.github.com")
-EXE = "QA Web.exe"
+MAC = sys.platform == "darwin"
+# En Mac el programa es "QA Web.app" (una carpeta) y va en .tar.gz: conserva los permisos de
+# ejecución y los enlaces internos del .app, y las copias de Windows (que buscan .zip) no lo ven
+EXE = "QA Web" if MAC else "QA Web.exe"
+PAQUETE = ".tar.gz" if MAC else ".zip"
 PREFIJO_TMP = "qaweb_act_"
 
 
@@ -48,13 +53,20 @@ def buscar_actualizacion(repo: str = REPO, api: str = API, timeout: float = 5) -
             return None
         rel = r.json()
         zips = [a["browser_download_url"] for a in rel.get("assets", [])
-                if a.get("name", "").lower().endswith(".zip")]
+                if a.get("name", "").lower().endswith(PAQUETE)]
         if not zips or numeros(rel.get("tag_name", "")) <= numeros(VERSION):
             return None
         return {"version": rel["tag_name"].lstrip("v"), "url": zips[0],
                 "notas": (rel.get("body") or "").strip()[:1500]}
     except (requests.RequestException, ValueError, KeyError):
         return None
+
+
+def carpeta_programa() -> Path:
+    """Lo que se sustituye al actualizar: la carpeta del .exe, o en Mac el "QA Web.app" entero
+    (el ejecutable está en QA Web.app/Contents/MacOS)."""
+    exe = Path(sys.executable)
+    return exe.parents[2] if MAC else exe.parent
 
 
 def instalar(url: str, destino: Path, pid: int, opciones: list[str] = ()) -> None:
@@ -65,19 +77,24 @@ def instalar(url: str, destino: Path, pid: int, opciones: list[str] = ()) -> Non
     Lanza excepción si algo falla ANTES de tocar nada de la instalación.
     """
     if not os.access(destino, os.W_OK):
-        raise PermissionError(f"No se puede escribir en {destino}. Mueve la carpeta de QA Web "
-                              "a Documentos o al Escritorio y vuelve a intentarlo.")
+        raise PermissionError(f"No se puede escribir en {destino}. " + (
+            "Arrastra QA Web a la carpeta Aplicaciones y ábrela desde ahí." if MAC else
+            "Mueve la carpeta de QA Web a Documentos o al Escritorio y vuelve a intentarlo."))
     tmp = Path(tempfile.mkdtemp(prefix=PREFIJO_TMP))
-    zip_ = tmp / "nueva.zip"
+    zip_ = tmp / ("nueva" + PAQUETE)
     with requests.get(url, stream=True, timeout=60) as r:
         r.raise_for_status()
         with zip_.open("wb") as fh:
             for bloque in r.iter_content(1 << 20):
                 fh.write(bloque)
-    with zipfile.ZipFile(zip_) as z:   # extractall descarta rutas absolutas y "..": no sale de tmp
-        z.extractall(tmp / "nueva")
+    if MAC:   # filter="data": nada fuera de tmp ni enlaces que apunten fuera
+        with tarfile.open(zip_) as t:
+            t.extractall(tmp / "nueva", filter="data")
+    else:
+        with zipfile.ZipFile(zip_) as z:   # extractall descarta rutas absolutas y "..": no sale de tmp
+            z.extractall(tmp / "nueva")
     zip_.unlink()
-    exes = list((tmp / "nueva").rglob(EXE))
+    exes = [e for e in (tmp / "nueva").rglob(EXE) if e.is_file()]
     if not exes:
         shutil.rmtree(tmp, ignore_errors=True)
         raise ValueError(f"El zip descargado no contiene {EXE}")
@@ -89,6 +106,15 @@ def instalar(url: str, destino: Path, pid: int, opciones: list[str] = ()) -> Non
 def esperar_cierre(pid: int, segundos: float = 60) -> None:
     """Espera a que termine el proceso pid (sin matarlo: os.kill en Windows lo mataría)."""
     if sys.platform != "win32":
+        fin = time.monotonic() + segundos
+        while time.monotonic() < fin:
+            try:
+                os.kill(pid, 0)   # señal 0 solo pregunta si existe
+            except ProcessLookupError:
+                return
+            except PermissionError:   # existe pero es de otro usuario
+                pass
+            time.sleep(0.2)
         return
     import ctypes
     h = ctypes.windll.kernel32.OpenProcess(0x00100000, False, pid)   # SYNCHRONIZE
@@ -101,6 +127,27 @@ def completar(origen: Path, destino: Path, pid: int, reabrir: list[str] | None =
     """Lo ejecuta la versión nueva desde la carpeta temporal: se copia encima de la vieja."""
     print("Actualizando QA Web, un momento...")
     esperar_cierre(pid)
+    if MAC:
+        cambiar_app(origen, destino)
+    else:
+        copiar_encima(origen, destino)
+    if reabrir is not None:   # [] = reabrir sin opciones
+        exe = destino / "Contents" / "MacOS" / EXE if MAC else destino / EXE
+        subprocess.Popen([str(exe), *reabrir], cwd=str(exe.parent), close_fds=True)
+
+
+def cambiar_app(origen: Path, destino: Path) -> None:
+    """Mac: cambia el .app entero (copiar encima dejaría restos y rompería su firma)."""
+    nueva, vieja = destino.with_name(destino.name + ".nueva"), destino.with_name(destino.name + ".vieja")
+    for d in (nueva, vieja):
+        shutil.rmtree(d, ignore_errors=True)
+    shutil.copytree(origen, nueva, symlinks=True)
+    destino.rename(vieja)
+    nueva.rename(destino)
+    shutil.rmtree(vieja, ignore_errors=True)
+
+
+def copiar_encima(origen: Path, destino: Path) -> None:
     for intento in range(20):   # el antivirus o Windows pueden tener algún archivo cogido un rato
         try:
             shutil.copytree(origen, destino, dirs_exist_ok=True)
@@ -109,8 +156,6 @@ def completar(origen: Path, destino: Path, pid: int, reabrir: list[str] | None =
             if intento == 19:
                 raise
             time.sleep(1)
-    if reabrir is not None:   # [] = reabrir sin opciones
-        subprocess.Popen([str(destino / EXE), *reabrir], cwd=str(destino), close_fds=True)
 
 
 def limpiar_temporales() -> None:

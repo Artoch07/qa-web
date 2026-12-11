@@ -34,8 +34,11 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 api = f"http://127.0.0.1:{srv.server_port}"
 zip_ = {"name": "QA.Web.zip", "browser_download_url": "http://x/QA.Web.zip"}
 
-RELEASE.update(tag_name="v99.0.0", body="Novedades", assets=[zip_])
-assert a.buscar_actualizacion("x/y", api)["version"] == "99.0.0"
+tgz = {"name": "QA.Web-mac.tar.gz", "browser_download_url": "http://x/QA.Web-mac.tar.gz"}
+RELEASE.update(tag_name="v99.0.0", body="Novedades", assets=[tgz, zip_])
+nueva = a.buscar_actualizacion("x/y", api)
+assert nueva["version"] == "99.0.0"
+assert nueva["url"] == (tgz if a.MAC else zip_)["browser_download_url"], "el paquete de su sistema"
 RELEASE.update(tag_name="v" + a.VERSION)
 assert a.buscar_actualizacion("x/y", api) is None, "la misma versión no es nueva"
 RELEASE.update(tag_name="v99.0.0", assets=[])
@@ -56,6 +59,7 @@ with tempfile.TemporaryDirectory() as t:
     a.completar(nueva, vieja, viejo.pid)
     assert time.time() - t0 > 1.5, "no ha esperado a que se cierre"
     assert (vieja / "_internal" / "x.txt").read_text() == "nuevo"
-    assert (vieja / "datos_del_usuario.txt").exists()
+    # Windows copia encima; en Mac se cambia el .app entero (los datos van en Documentos)
+    assert (vieja / "datos_del_usuario.txt").exists() != a.MAC
 srv.shutdown()
 print("OK: el actualizador funciona")
