@@ -576,6 +576,7 @@ async function mirarVersion(forzar){
   const v = await (await fetch('/api/version' + (forzar ? '?forzar=1' : ''))).json();
   $('#ver').textContent = 'Versión ' + v.actual;
   $('#btnBuscarAct').hidden = !v.puede;
+  if (v.error) { if (forzar) avisar(v.error); return null; }
   if (!v.nueva) { $('#act').hidden = true; return false; }
   const a = $('#act');
   a.innerHTML = `<b>Hay una versión nueva (${esc(v.nueva.version)})</b>${v.nueva.notas ? `<div style="opacity:.85;margin-top:4px;white-space:pre-line;max-height:120px;overflow:auto">${esc(v.nueva.notas)}</div>` : ''}<button id="btnAct">Actualizar ahora</button>`;
@@ -592,7 +593,7 @@ async function mirarVersion(forzar){
 $('#btnBuscarAct').onclick = async (e) => {
   e.target.disabled = true; e.target.textContent = 'Buscando…';
   try {
-    if (!await mirarVersion(true)) avisar('Ya tienes la última versión.', true);
+    if (await mirarVersion(true) === false) avisar('Ya tienes la última versión.', true);
   } catch { avisar('No se pudo comprobar: ¿hay conexión a internet?'); }
   e.target.disabled = false; e.target.textContent = 'Buscar actualizaciones';
 };

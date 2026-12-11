@@ -526,7 +526,12 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta == "/api/version":
             if q.get("forzar"):   # botón "Buscar actualizaciones": volver a preguntar a GitHub
                 _NUEVA.pop("info", None)
-            return self._json({"actual": actualizador.VERSION, "nueva": nueva_version(),
+            try:
+                nueva, error = nueva_version(), ""
+            except Exception as e:   # la versión actual se enseña igual; el motivo real, al usuario
+                traceback.print_exc()
+                nueva, error = None, f"No se pudo comprobar si hay versión nueva: {e}"
+            return self._json({"actual": actualizador.VERSION, "nueva": nueva, "error": error,
                                "puede": EMPAQUETADO and bool(actualizador.REPO)})
         if ruta == "/api/analisis":
             datos = leer(id_)

@@ -129,7 +129,22 @@ def publicar(zip_: Path) -> int:
                            "--notes", notas or "Mejoras y correcciones"]).returncode
 
 
+def en_uso(exe: Path) -> bool:
+    """Windows no deja abrir para escribir un .exe que se está ejecutando."""
+    try:
+        with exe.open("r+b"):
+            return False
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        return True
+
+
 def main() -> int:
+    if en_uso(DIST / NOMBRE / f"{NOMBRE}.exe"):   # PyInstaller la borraría a medias y quedaría rota
+        print(f"[ERROR] QA Web está abierta desde {DIST / NOMBRE}: ciérrala (botón «Cerrar QA Web») "
+              "o construye en otra carpeta con la variable QAWEB_DIST.")
+        return 1
     BUILD.mkdir(exist_ok=True)
     ico = BUILD / "qa_web.ico"
     icono(ico)
