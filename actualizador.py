@@ -24,7 +24,7 @@ from pathlib import Path
 
 import requests
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 REPO = "Artoch07/qa-web"
 # Variables de entorno solo para las pruebas (un GitHub falso en local)
 REPO = os.environ.get("QAWEB_REPO", REPO)

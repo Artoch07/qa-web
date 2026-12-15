@@ -8,20 +8,21 @@
   --verde:#15803d;--verde2:#f0fdf4;--oscuro:#0f172a;--radio:14px;--sombra:0 1px 2px rgba(15,23,42,.06),0 4px 16px rgba(15,23,42,.05)
 }
 *{box-sizing:border-box}
-body{margin:0;font:14.5px/1.55 "Segoe UI",system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--txt)}
+body{margin:0;font:15px/1.6 "Segoe UI",system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--txt)}
 button{font:inherit}
 a{color:var(--azul)}
 /* minmax(0,1fr): sin él, el contenido ancho (capturas, tablas) desborda la columna */
 .app{display:grid;grid-template-columns:clamp(230px,19vw,290px) minmax(0,1fr);min-height:100vh}
 
 /* --- barra lateral --- */
-aside{background:var(--oscuro);color:#cbd5e1;padding:20px 14px;display:flex;flex-direction:column;gap:14px;position:sticky;top:0;height:100vh;overflow:auto}
+aside{background:var(--oscuro);color:#cbd5e1;padding:20px 14px;display:flex;flex-direction:column;gap:14px;position:sticky;top:0;height:100vh;overflow:hidden}
 .logo{display:flex;align-items:center;gap:10px;color:#fff;font-weight:700;font-size:18px;padding:0 6px}.logo b{font-weight:700}
 .logo i{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#6366f1,#22d3ee);display:grid;place-items:center;font-style:normal;font-size:17px}
 .nuevo{background:#6366f1;color:#fff;border:0;border-radius:10px;padding:10px;cursor:pointer;font-weight:600}
 .nuevo:hover{background:#4f46e5}
 .tit-lat{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#64748b;padding:0 6px;margin-top:6px}
-.hist{display:flex;flex-direction:column;gap:4px}
+.hist{display:flex;flex-direction:column;gap:4px;flex:1 1 auto;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#334155 transparent}
+.nuevo,.tit-lat,.act,.ver{flex:none}
 .hi{display:grid;grid-template-columns:32px 1fr auto;gap:10px;align-items:center;padding:9px 8px;border-radius:10px;cursor:pointer;border:1px solid transparent}
 .hi:hover{background:#1e293b}.hi.on{background:#1e293b;border-color:#334155}
 .hi .ini{width:32px;height:32px;border-radius:8px;background:#334155;color:#fff;display:grid;place-items:center;font-weight:700;text-transform:uppercase}
@@ -41,7 +42,8 @@ aside{background:var(--oscuro);color:#cbd5e1;padding:20px 14px;display:flex;flex
 /* --- principal --- */
 main{padding:clamp(14px,2.4vw,34px) clamp(12px,2.6vw,40px) 60px;max-width:1640px;width:100%;min-width:0;margin:0 auto}
 .panel{background:var(--panel);border:1px solid var(--borde);border-radius:var(--radio);box-shadow:var(--sombra);padding:22px}
-h1{font-size:clamp(20px,2.2vw,28px);margin:0;letter-spacing:-.01em;word-break:break-word}h2{font-size:17px;margin:0 0 14px}
+h1{font-size:clamp(22px,2.4vw,30px);margin:0;letter-spacing:-.01em;word-break:break-word}h2{font-size:18px;margin:0 0 14px}
+h3{font-size:13px;margin:0 0 10px;color:var(--sub);text-transform:uppercase;letter-spacing:.06em}
 .sub{color:var(--sub)}
 .btn{border:0;border-radius:10px;padding:10px 16px;cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:7px;text-decoration:none;white-space:nowrap}
 .btn.p{background:var(--azul);color:#fff}.btn.p:hover{background:#4338ca}
@@ -59,7 +61,7 @@ h1{font-size:clamp(20px,2.2vw,28px);margin:0;letter-spacing:-.01em;word-break:br
 .opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .opt{display:flex;align-items:center;gap:7px;background:var(--suave);border:1px solid var(--borde);border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer;user-select:none}
 .opt input[type=number]{width:62px;border:1px solid var(--borde);border-radius:6px;padding:2px 6px}
-.ayuda{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:26px}
+.ayuda{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:26px}
 .ayuda div{background:var(--suave);border-radius:12px;padding:14px;font-size:13px;color:var(--sub)}
 .ayuda b{display:block;color:var(--txt);font-size:14px;margin-bottom:2px}
 
@@ -81,17 +83,18 @@ details>summary{cursor:pointer;color:var(--sub);font-size:13px}
 .cab{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
 .cab .url{font-size:13px;word-break:break-all}
 .acciones{display:flex;gap:8px;flex-wrap:wrap}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:18px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px;margin-top:20px}
 .kpi{background:var(--panel);border:1px solid var(--borde);border-radius:12px;padding:14px 16px;box-shadow:var(--sombra)}
 .kpi .n{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.2}
-.kpi .l{font-size:12.5px;color:var(--sub)}
+.kpi .l{font-size:13px;color:var(--sub);line-height:1.35}
 .kpi.r .n{color:var(--rojo)}.kpi.v .n{color:var(--verde)}.kpi.a .n{color:var(--ambar)}
 .aviso{border-radius:12px;padding:12px 14px;margin-top:14px;font-size:13.5px;display:flex;gap:10px;align-items:flex-start}
 .aviso.a{background:var(--ambar2);border:1px solid #fde68a}.aviso.i{background:var(--azul2);border:1px solid #c7d2fe}
 .tabs{display:flex;gap:4px;margin:26px 0 14px;border-bottom:1px solid var(--borde);overflow-x:auto;scrollbar-width:none}
 .tab{white-space:nowrap}
 #bres{overflow-x:auto}
-.tab{background:none;border:0;padding:10px 16px;cursor:pointer;color:var(--sub);font-weight:600;border-bottom:2.5px solid transparent;margin-bottom:-1px}
+.tab{background:none;border:0;padding:12px 18px;cursor:pointer;color:var(--sub);font-weight:600;font-size:15px;border-bottom:3px solid transparent;margin-bottom:-1px}
+.tab:hover{color:var(--txt)}
 .tab.on{color:var(--azul);border-color:var(--azul)}
 .tab .cn{background:var(--suave);border:1px solid var(--borde);border-radius:999px;font-size:11.5px;padding:0 7px;margin-left:4px}
 
@@ -102,7 +105,7 @@ details>summary{cursor:pointer;color:var(--sub);font-size:13px}
 .shot .sin{aspect-ratio:16/10;display:grid;place-items:center;color:var(--sub)}
 .tipo-t{display:flex;align-items:center;gap:8px;font-size:19px;font-weight:700;margin:4px 0 10px}
 .ve{background:var(--suave);border-left:3px solid var(--azul);border-radius:0 10px 10px 0;padding:10px 12px;margin-bottom:10px}
-.det{font-size:13px;color:var(--sub);word-break:break-word}
+.det{font-size:13.5px;color:var(--sub);word-break:break-word}
 .tira{display:flex;gap:8px;overflow-x:auto;margin-top:16px;padding-bottom:4px}
 .tira button{flex:0 0 120px;border:2px solid transparent;border-radius:8px;padding:0;cursor:pointer;background:var(--suave);overflow:hidden;position:relative}
 .tira button.on{border-color:var(--azul)}
@@ -121,7 +124,7 @@ details>summary{cursor:pointer;color:var(--sub);font-size:13px}
 .fa .bar{background:var(--rojo)}.fa.Dudoso .bar{background:#94a3b8}.fa.Aviso .bar{background:#f59e0b}.fa.corr .bar{background:#22c55e}
 .fa .cuerpo{padding:12px 0;min-width:0}
 .fa .t1{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:600}
-.fa .usr{font-size:13.5px;margin-top:4px}
+.fa .usr{font-size:14px;margin-top:6px}
 .fa .pags{font-size:12.5px;margin-top:6px;color:var(--sub)}
 .fa .pags a{word-break:break-all}
 .fa .lado{padding:12px 14px 12px 0;display:flex;flex-direction:column;align-items:flex-end;gap:8px;min-width:150px}
@@ -137,6 +140,21 @@ details>summary{cursor:pointer;color:var(--sub);font-size:13px}
 table{width:100%;border-collapse:collapse;font-size:13.5px}
 th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--borde);vertical-align:top}
 th{font-size:11.5px;color:var(--sub);text-transform:uppercase;letter-spacing:.04em}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.tag{background:var(--azul2);color:#3730a3;border-radius:8px;padding:3px 10px;font-size:13px;font-weight:600}
+.tag small{font-weight:500;color:var(--sub);margin-left:4px}.tag.gris{background:var(--suave);color:var(--txt);border:1px solid var(--borde)}
+.ficha{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px 26px}
+.ficha .vacio{color:var(--sub);font-size:13.5px}
+.veredicto{display:flex;gap:18px;align-items:center;border-radius:14px;padding:18px 22px;border:1px solid}
+.veredicto .nv{font-size:30px;font-weight:800;line-height:1.1}.veredicto .nv small{display:block;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;opacity:.8}
+.veredicto.Alta{background:var(--rojo2);border-color:#fecaca;color:#7f1d1d}.veredicto.Media{background:var(--ambar2);border-color:#fde68a;color:#78350f}.veredicto.Baja{background:var(--verde2);border-color:#bbf7d0;color:#14532d}
+.veredicto .tx{font-size:15px}
+.hz{background:#fff;border:1px solid var(--borde);border-radius:12px;padding:12px 16px;border-left:4px solid #94a3b8}
+.hz.Alta{border-left-color:var(--rojo)}.hz.Media{border-left-color:#f59e0b}.hz.Baja{border-left-color:#94a3b8}
+.hz b{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.hz .arr{margin-top:6px;font-size:13.5px;background:var(--suave);border-radius:8px;padding:6px 10px}
+.pill.Alta{background:#fee2e2;color:#991b1b}.pill.Media{background:#fef3c7;color:#92400e}.pill.Baja{background:#f1f5f9;color:#475569}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-top:16px}
+.cols ul{margin:0;padding-left:18px}.cols li{margin-bottom:8px}
 .oculto{display:none!important}
 .act{margin-top:12px;padding:12px;border-radius:10px;background:#1e3a8a;color:#fff;font-size:13px;line-height:1.4}
 .act button{margin-top:8px;width:100%;padding:8px;border:0;border-radius:8px;background:#22d3ee;color:#0f172a;font-weight:700;cursor:pointer}
@@ -157,7 +175,7 @@ th{font-size:11.5px;color:var(--sub);text-transform:uppercase;letter-spacing:.04
   .logo{flex:0 0 auto}.logo b{display:none}
   .nuevo{flex:0 0 auto;white-space:nowrap;padding:9px 12px}
   .tit-lat{display:none}
-  .hist{flex-direction:row;gap:6px}
+  .hist{flex-direction:row;gap:6px;flex:0 0 auto;overflow:visible}
   .hi{flex:0 0 230px;padding:6px 8px}
   .vacio-lat{white-space:nowrap}
 }
@@ -202,12 +220,14 @@ th{font-size:11.5px;color:var(--sub);text-transform:uppercase;letter-spacing:.04
       <label class="opt"><input type="checkbox" id="inseguro"> Certificado autofirmado</label>
       <label class="opt"><input type="checkbox" id="sinext"> Sin enlaces externos</label>
       <label class="opt"><input type="checkbox" id="rec" checked> Recorrido visual</label>
+      <label class="opt" title="Solo lectura: cabeceras, cookies, archivos expuestos, certificado y noticias de ciberseguridad. Úsalo en webs tuyas o de clientes"><input type="checkbox" id="seg" checked> Revisar seguridad</label>
       <label class="opt" title="Envía de verdad cada formulario con datos de prueba: al cliente le llegan los correos"><input type="checkbox" id="envform"> Enviar formularios de prueba</label>
     </div>
     <div class="ayuda">
       <div><b>🔗 Enlaces y recursos</b>Comprueba cada enlace, imagen, CSS y JS de todas las páginas.</div>
       <div><b>🎯 Recorrido visual</b>Capturas de la web con cada fallo importante marcado en rojo.</div>
       <div><b>↻ Recomprobar</b>Tras arreglar algo, revisa solo ese fallo en sus páginas.</div>
+      <div><b>🛡 Seguridad</b>Revisa por fuera si la web es vulnerable y lo cruza con noticias y fallos explotados.</div>
       <div><b>🖱 Botones a mano</b>Pulsa tú los botones y la app comprueba si funcionan.</div>
     </div>
   </section>
@@ -299,7 +319,7 @@ $('#form').onsubmit = e => {
   if (enviar && !confirm('Se enviará de verdad cada formulario de la web (hasta 10) con datos de prueba.\n'
       + 'Al cliente le llegarán esos correos o contactos. ¿Seguir?')) return;
   lanzar({url:$('#url').value, inseguro:$('#inseguro').checked,
-          sin_externas:$('#sinext').checked, recorrido:$('#rec').checked, enviar_formularios:enviar});
+          sin_externas:$('#sinext').checked, recorrido:$('#rec').checked, enviar_formularios:enviar, seguridad:$('#seg').checked});
 };
 
 function reanalizar(d){ lanzar({url:d.url, ...d.opciones, max_paginas:null, enviar_formularios:false}); }   // siempre todas las páginas
@@ -376,34 +396,58 @@ function pintar(){
     <div class="kpi a"><div class="n">${av}</div><div class="l">avisos, a tener en cuenta</div></div>
     <div class="kpi v"><div class="n">${corr}</div><div class="l">corregidos (recomprobados)</div></div>
     <div class="kpi"><div class="n" style="color:#64748b">${dud}</div><div class="l">dudosos, revisar a mano</div></div>
+    ${d.seguridad ? `<div class="kpi ${{Alta: 'r', Media: 'a', Baja: 'v'}[d.seguridad.nivel]}"><div class="n">${esc(d.seguridad.nivel)}</div><div class="l">riesgo de seguridad</div></div>` : ''}
   </div>
   ${fichaTecnologia(d)}
   <div class="tabs" role="tablist">
-    ${[['recorrido', '🎯 Recorrido', d.recorrido.length], ['fallos', '📋 Todos los fallos', fs.length], ['botones', '🖱 Botones a mano', '']].map(([k, t, n]) =>
+    ${[['recorrido', '🎯 Recorrido', d.recorrido.length], ['fallos', '📋 Todos los fallos', fs.length], ...(d.seguridad ? [['seguridad', '🛡 Seguridad', d.seguridad.hallazgos.length + d.seguridad.vulnerabilidades.length]] : []), ['botones', '🖱 Botones a mano', '']].map(([k, t, n]) =>
       `<button class="tab ${pestana === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${pestana === k}">${t}${n !== '' ? `<span class="cn">${n}</span>` : ''}</button>`).join('')}
   </div>
   <div id="cont"></div>`;
   $('#btnRe').onclick = () => reanalizar(d);
   $('#vRes').querySelectorAll('.tab').forEach(b => b.onclick = () => { pestana = b.dataset.tab; pintar(); });
-  ({recorrido: pintarTour, fallos: pintarFallos, botones: pintarPanelBotones})[pestana]();
+  ({recorrido: pintarTour, fallos: pintarFallos, seguridad: pintarSeguridad, botones: pintarPanelBotones})[pestana]();
 }
 
-/* CMS, plugins, analítica y formularios enviados (los análisis antiguos no lo tienen) */
+/* CMS, plugins, analítica y formularios (los análisis antiguos no lo tienen) */
 function fichaTecnologia(d){
   const t = d.tecnologia, env = d.formularios_enviados || [];
   if (!t) return '';
-  const lista = xs => xs.map(([n, v]) => `<li>${esc(n)}${v ? ` <span class="sub">${esc(v)}</span>` : ''}</li>`).join('');
+  const tags = (xs, gris) => xs.length ? `<div class="tags">${xs.map(([n, v]) => `<span class="tag ${gris ? 'gris' : ''}">${esc(n)}${v ? `<small>${esc(v)}</small>` : ''}</span>`).join('')}</div>` : '<div class="vacio">No se ve en el código de la página</div>';
   const ico = {ok: '✔', falla: '✖', dudoso: '?'};
-  return `<div class="panel" style="margin-top:14px"><details><summary><b>🧩 Tecnología, analítica y formularios</b>
-    <span class="sub"> · ${t.cms.length ? esc(t.cms.join(', ')) : 'CMS sin identificar'} · ${t.plugins.length} plugins · ${t.analitica.length ? esc(t.analitica.map(a => a[0]).join(', ')) : 'sin analítica'}</span></summary>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin-top:12px;font-size:13.5px">
-      <div><b>CMS y tema</b><ul>${lista(t.cms.map(c => [c, '']))}${lista(t.tema.map(x => ['Tema: ' + x, '']))}${t.cms.length || t.tema.length ? '' : '<li>No se identifica</li>'}</ul></div>
-      <div><b>Plugins (${t.plugins.length})</b><ul>${lista(t.plugins) || '<li>Ninguno visible</li>'}</ul></div>
-      <div><b>Analítica y medición</b><ul>${lista(t.analitica) || '<li>Ninguna en el HTML</li>'}</ul></div>
-      ${d.opciones.enviar_formularios ? `<div><b>Formularios enviados (${env.length})</b><ul>${env.map(h => `<li>${ico[h.resultado]} ${esc(h.nombre)} <span class="sub">${esc(h.motivo)}</span></li>`).join('') || '<li>No había formularios</li>'}</ul></div>` : ''}
+  return `<div class="panel" style="margin-top:16px"><h2>🧩 Tecnología de la web</h2>
+    <div class="ficha">
+      <div><h3>CMS y tema</h3>${tags([...t.cms.map(c => [c, '']), ...t.tema.map(x => ['Tema', x])])}</div>
+      <div><h3>Plugins (${t.plugins.length})</h3>${tags(t.plugins, true)}</div>
+      <div><h3>Analítica y medición</h3>${tags(t.analitica, true)}</div>
+      ${d.opciones.enviar_formularios ? `<div><h3>Formularios enviados (${env.length})</h3><ul style="margin:0;padding-left:18px">${env.map(h => `<li>${ico[h.resultado]} ${esc(h.nombre)} <span class="sub">${esc(h.motivo)}</span></li>`).join('') || '<li>No había formularios</li>'}</ul></div>` : ''}
     </div>
-    <div class="sub" style="margin-top:8px;font-size:12px">Solo se ve lo que está en el código de la página: plugins sin archivos públicos o analítica que se carga después con JavaScript pueden no aparecer.</div>
-  </details></div>`;
+    <div class="sub" style="margin-top:12px;font-size:12.5px">Solo se ve lo que está en el código de la página: plugins sin archivos públicos o analítica que se carga después con JavaScript pueden no aparecer.</div></div>`;
+}
+
+/* seguridad: veredicto, hallazgos, vulnerabilidades explotadas y noticias */
+function pintarSeguridad(){
+  const g = actual.seguridad, ord = {Alta: 0, Media: 1, Baja: 2};
+  const hz = [...g.hallazgos].sort((a, b) => ord[a.gravedad] - ord[b.gravedad]);
+  $('#cont').innerHTML = `
+    <div class="veredicto ${g.nivel}"><div class="nv"><small>Riesgo</small>${esc(g.nivel)}</div><div class="tx">${esc(g.veredicto)}
+      <div style="font-size:12.5px;opacity:.8;margin-top:4px">Revisión externa y pasiva (${esc(g.fecha)}). No sustituye a una auditoría: solo dice qué se ve mal desde fuera.</div></div></div>
+    ${g.avisos.map(a => `<div class="aviso a">⚠ <div>${esc(a)}</div></div>`).join('')}
+    <div class="panel" style="margin-top:16px"><h2>Problemas encontrados (${hz.length})</h2>
+      ${hz.length ? `<div class="lista">${hz.map(h => `<div class="hz ${h.gravedad}"><b>${esc(h.titulo)} <span class="pill ${h.gravedad}">${h.gravedad}</span></b>
+        <div class="det" style="margin-top:4px">${esc(h.detalle)}</div>${h.arreglo ? `<div class="arr">🔧 ${esc(h.arreglo)}</div>` : ''}</div>`).join('')}</div>`
+        : '<div class="nada">✔ No se ha encontrado ningún problema</div>'}</div>
+    <div class="cols">
+      <div class="panel"><h2>Vulnerabilidades explotadas (CISA)</h2>
+        <div class="sub" style="margin-bottom:10px;font-size:13px">Fallos de la tecnología de esta web que ya se están usando en ataques reales. No se puede saber tu versión exacta: comprueba que esté al día.</div>
+        ${g.vulnerabilidades.length ? `<ul>${g.vulnerabilidades.map(v => `<li><b>${esc(v.tecnologia)}</b> · ${v.total} en los últimos 2 años<div class="det">${v.cves.map(c => `<a href="https://nvd.nist.gov/vuln/detail/${esc(c.id)}" target="_blank" rel="noopener">${esc(c.id)}</a> ${esc(c.nombre)}`).join('<br>')}</div></li>`).join('')}</ul>`
+          : '<div class="sub">Ninguna coincide con la tecnología detectada.</div>'}</div>
+      <div class="panel"><h2>Noticias de ciberseguridad</h2>
+        <div class="sub" style="margin-bottom:10px;font-size:13px">Últimas semanas, solo las que mencionan algo que usa esta web.</div>
+        ${g.noticias.length ? `<ul>${g.noticias.map(n => `<li><a href="${esc(n.enlace)}" target="_blank" rel="noopener">${esc(n.titulo)}</a><div class="det">${esc(n.tecnologia)} · ${esc(n.fecha)}</div></li>`).join('')}</ul>`
+          : '<div class="sub">Sin noticias recientes sobre esta tecnología.</div>'}</div>
+    </div>
+    <div class="sub" style="margin-top:12px;font-size:12.5px">Tecnología buscada en las noticias: ${g.tecnologias.length ? esc(g.tecnologias.join(', ')) : 'no se detectó ninguna'}. Fuentes: catálogo KEV de CISA y The Hacker News.</div>`;
 }
 
 /* botón de recomprobar, igual en el recorrido y en la lista */

@@ -41,6 +41,7 @@ import actualizador
 import botones_manual
 import enviar_formularios
 import qa_web
+import seguridad_web
 
 AQUI = Path(__file__).resolve().parent
 EMPAQUETADO = getattr(sys, "frozen", False)   # True cuando se ejecuta como "QA Web.exe"
@@ -148,6 +149,14 @@ def exportar_md(datos: dict, salida: Path) -> str:
                f"- Fallos nuevos: **{sum(1 for f in datos['fallos'] if f.get('nuevo'))}**",
                f"- Fallos que ya no aparecen: **{len(comp['desaparecidos'])}**"]
         md += [f"  - {d['tipo']}: {d['detalle']}" for d in comp["desaparecidos"]]
+    sg = datos.get("seguridad")
+    if sg:
+        md += ["", f"## Seguridad: riesgo {sg['nivel']}", "", sg["veredicto"], ""]
+        md += [f"- **{h['gravedad']}** · {h['titulo']}: {h['detalle']}" + (f" {h['arreglo']}" if h["arreglo"] else "")
+               for h in sg["hallazgos"]]
+        md += [f"- **CISA KEV** · {v['tecnologia']}: {v['total']} vulnerabilidades explotadas (" +
+               ", ".join(c["id"] for c in v["cves"]) + "). Comprueba que tu versión esté parcheada." for v in sg["vulnerabilidades"]]
+        md += [f"- **Noticia** · {n['tecnologia']}: [{n['titulo']}]({n['enlace']}) ({n['fecha']})" for n in sg["noticias"]]
     return "\n".join(md) + "\n"
 
 
@@ -386,7 +395,7 @@ def comparar(datos: dict) -> None:
 # ---------------------------------------------------------------------------
 
 def trabajar(url: str, max_paginas: int | None, inseguro: bool, sin_externas: bool, recorrido: bool,
-             enviar: bool = False):
+             enviar: bool = False, seguridad: bool = True):
     def log(m: str):
         TRABAJO["log"].append(m)
 
@@ -404,14 +413,19 @@ def trabajar(url: str, max_paginas: int | None, inseguro: bool, sin_externas: bo
         datos = {"id": id_, "url": url, "fecha": time.strftime("%Y-%m-%d %H:%M"),
                  "opciones": {"max_paginas": max_paginas, "inseguro": inseguro,
                               "sin_externas": sin_externas, "recorrido": recorrido,
-                              "enviar_formularios": enviar},
+                              "enviar_formularios": enviar, "seguridad": seguridad},
                  "tecnologia": res["tecnologia"], "formularios_enviados": [],
                  "n_paginas": res["n_paginas"], "n_urls": res["n_urls"],
                  "truncado": res["truncado"], "desglose": res["desglose"],
                  "fallos": [a_dict(x, "Fallo") for x in res["fallos"]]
                            + [a_dict(x, "Aviso") for x in res["avisos"]]
                            + [a_dict(x, "Dudoso") for x in res["dudosos"]],
-                 "recorrido": []}
+                 "recorrido": [], "seguridad": None}
+        if seguridad:
+            try:
+                datos["seguridad"] = seguridad_web.revisar(url, res["tecnologia"], inseguro, log)
+            except Exception as e:   # la revisión de seguridad es un extra: si falla, el QA sigue
+                log(f"No se pudo revisar la seguridad: {e}")
         guardar(datos)
         TRABAJO["id"] = id_   # la interfaz ya puede enseñar la tabla mientras se hace el recorrido
         if recorrido:
@@ -644,7 +658,8 @@ class Manejador(BaseHTTPRequestHandler):
             TRABAJO.update(estado="analizando", log=[], id=None)
         threading.Thread(target=trabajar, daemon=True, args=(
             url, max_paginas, bool(datos.get("inseguro")), bool(datos.get("sin_externas")),
-            bool(datos.get("recorrido", True)), bool(datos.get("enviar_formularios")))).start()
+            bool(datos.get("recorrido", True)), bool(datos.get("enviar_formularios")),
+            bool(datos.get("seguridad", True)))).start()
         self._json({"ok": True, "url": url})
 
 

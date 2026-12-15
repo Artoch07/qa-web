@@ -3,7 +3,9 @@
 Revisa una web entera y enseña sus fallos de forma visual: enlaces e imágenes rotos,
 errores del servidor, textos de relleno, encabezados, SEO básico, contenido mixto…
 Incluye un recorrido con capturas por los problemas más importantes, prueba de botones
-a mano y descarga del informe en Excel y Markdown.
+a mano, una revisión de seguridad externa y pasiva (cabeceras, cookies, archivos expuestos,
+certificado, y cruce con las vulnerabilidades explotadas de CISA y las noticias de ciberseguridad)
+y descarga del informe en Excel y Markdown. Úsala solo en webs tuyas o de clientes.
 
 ## Para usarla (sin instalar nada)
 
@@ -28,7 +30,7 @@ python qa_web.py https://ejemplo.es/   # lo mismo por consola
 ```
 
 Pruebas: `python test_comprobaciones.py`, `python test_botones_manual.py`,
-`python test_actualizador.py`, `python test_enviar_formularios.py`.
+`python test_actualizador.py`, `python test_enviar_formularios.py`, `python test_seguridad.py`.
 
 ## Publicar una versión nueva
 
