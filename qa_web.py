@@ -154,7 +154,7 @@ ESPERA_MAXIMA = 60.0
 
 
 def _limitada(r: requests.Response) -> bool:
-    return r.status_code == 429 or (r.status_code == 503 and "Retry-After" in r.headers)
+    return r.status_code in (429, 503, 508)   # 503 y 508: hosting compartido saturado
 
 
 def _espera(r: requests.Response, intento: int) -> float:
@@ -181,6 +181,7 @@ class SesionAmable(requests.Session):
         self._turno: dict[str, float] = {}       # cuándo puede salir la siguiente
         self._frenado: dict[str, float] = {}     # cuándo se bajó el ritmo por última vez
         self._rendidas: dict[str, int] = {}      # seguidas sin conseguir respuesta
+        self._bien: dict[str, int] = {}          # seguidas sin 429, para volver a acelerar
 
     def _esperar_turno(self, host: str) -> float:
         while True:
@@ -202,7 +203,13 @@ class SesionAmable(requests.Session):
                 return r
             if not _limitada(r):
                 self._rendidas[host] = 0
+                with self._candado:   # tras 30 seguidas sin queja se acelera un poco, sin bajar de 1 s
+                    self._bien[host] = self._bien.get(host, 0) + 1
+                    if self._bien[host] >= 30 and self._intervalo.get(host, 0.0) > 1.0:
+                        self._intervalo[host] = max(self._intervalo[host] * 0.75, 1.0)
+                        self._bien[host] = 0
                 return r
+            self._bien[host] = 0
             espera = _espera(r, intento)
             with self._candado:
                 # varios hilos reciben el 429 a la vez: el ritmo solo se baja una vez por tanda
@@ -210,7 +217,6 @@ class SesionAmable(requests.Session):
                     if host not in self._intervalo:
                         self.avisar(f"  {host} limita las peticiones: espero y sigo más despacio "
                                     "(el análisis tardará más)")
-                    # shortcut: el ritmo no se vuelve a acelerar; si sobra lentitud, recuperarlo poco a poco
                     self._intervalo[host] = min(max(self._intervalo.get(host, 0.0) * 2, 1.0), 5.0)
                     self._frenado[host] = time.monotonic()
             # si la web no afloja, se deja de insistir para no tardar horas
@@ -234,10 +240,9 @@ def tiene_ext_no_html(url: str) -> bool:
 # ---------------------------------------------------------------------------
 
 def texto_visible(soup: BeautifulSoup) -> str:
-    copia = BeautifulSoup(str(soup), "lxml")
-    for t in copia(["script", "style", "noscript", "template"]):
-        t.decompose()
-    return re.sub(r"\s+", " ", copia.get_text(" ")).strip()
+    # sin copiar ni reinterpretar la página: soup.strings ya deja fuera script, style, template y comentarios
+    ocultas = {id(s) for n in soup("noscript") for s in n.strings}
+    return re.sub(r"\s+", " ", " ".join(s for s in soup.strings if id(s) not in ocultas)).strip()
 
 
 def buscar_lorem(soup: BeautifulSoup) -> list[str]:
@@ -954,7 +959,7 @@ def analizar_pagina(soup: BeautifulSoup, url: str, recursos: list[Recurso], base
 
 
 def rastrear(inicio: str, max_paginas: int | None, delay: float, sesion: requests.Session,
-             verify: bool, timeout: float, log=print):
+             verify: bool, timeout: float, log=print, hilos: int = 4):
     """Recorre la web (todas sus páginas si max_paginas es None) y analiza cada página al
     descargarla; solo se guardan los resultados, no el HTML, para que quepan miles."""
     base, final_inicio = dominios(inicio, sesion, verify, timeout)
@@ -964,6 +969,7 @@ def rastrear(inicio: str, max_paginas: int | None, delay: float, sesion: request
     paginas: dict[str, dict] = {}
     fallos_carga: list[Fallo] = []
     sin_analizar: list[str] = []
+    cargadas: dict[str, str] = {}   # dirección pedida -> final, para no volver a comprobarla
 
     del_sitemap = set()
     for u in urls_de_sitemaps(final_inicio, sesion, verify, timeout, log):
@@ -972,10 +978,24 @@ def rastrear(inicio: str, max_paginas: int | None, delay: float, sesion: request
             del_sitemap.add(normalizar(u))
             cola.append(normalizar(u))
 
-    while cola and len(paginas) < limite:
-        url = cola.popleft()
+    def pedir(u: str):
         try:
-            r = sesion.get(url, timeout=timeout, verify=verify)
+            return sesion.get(u, timeout=timeout, verify=verify)
+        finally:
+            time.sleep(delay)   # pausa por hilo: no saturar la web
+
+    # Se descargan varias páginas a la vez pero se procesan en el orden de la cola: mismo resultado
+    pendientes: deque = deque()
+    with ThreadPoolExecutor(max_workers=hilos) as pool:
+      while True:
+        while cola and len(pendientes) < hilos and len(paginas) + len(pendientes) < limite:
+            u = cola.popleft()
+            pendientes.append((u, pool.submit(pedir, u)))
+        if not pendientes:
+            break
+        url, futuro = pendientes.popleft()
+        try:
+            r = futuro.result()
         except requests.exceptions.RequestException as e:
             fallos_carga.append(Fallo(url, "URL rota", f"No se pudo cargar: {str(e)[:100]}"))
             continue
@@ -993,6 +1013,7 @@ def rastrear(inicio: str, max_paginas: int | None, delay: float, sesion: request
                 fallos_carga.append(nuevo_fallo(url, "SEO: URL del sitemap con error",
                                                 f"{url} está en el sitemap y responde HTTP {r.status_code}"))
             continue
+        cargadas[url] = r.url
         if "html" not in r.headers.get("Content-Type", "").lower():
             continue
 
@@ -1019,9 +1040,8 @@ def rastrear(inicio: str, max_paginas: int | None, delay: float, sesion: request
                     and not tiene_ext_no_html(rec.url) and clave_url(rec.url) not in vistas):
                 vistas.add(clave_url(rec.url))
                 cola.append(rec.url)
-        time.sleep(delay)
 
-    return paginas, fallos_carga, base, bool(cola), sin_analizar, final_inicio
+    return paginas, fallos_carga, base, bool(cola), sin_analizar, final_inicio, cargadas
 
 
 # ---------------------------------------------------------------------------
@@ -1425,8 +1445,8 @@ def analizar(url_inicio: str, max_paginas: int | None = None, delay: float = 0.3
     sesion = SesionAmable(log)
 
     log(f"Rastreando {url_inicio} ({f'máx. {max_paginas}' if max_paginas else 'todas las'} páginas)...")
-    paginas, fallos, base, truncado, sin_analizar, final_inicio = rastrear(
-        url_inicio, max_paginas, delay, sesion, verify, timeout, log)
+    paginas, fallos, base, truncado, sin_analizar, final_inicio, cargadas = rastrear(
+        url_inicio, max_paginas, delay, sesion, verify, timeout, log, hilos)
 
     if not paginas:
         motivo = "; ".join(f.detalle for f in fallos) or (MOTIVO_LIMITE if sin_analizar else "sin detalle")
@@ -1457,8 +1477,8 @@ def analizar(url_inicio: str, max_paginas: int | None = None, delay: float = 0.3
     log(f"Comprobando {len(urls_unicas)} URLs distintas...")
     comp = Comprobador(sesion, verify, timeout)
     # Las páginas que el rastreo ya cargó bien no hace falta volver a pedirlas
-    for u in paginas:
-        comp.cache[rep.get(clave_url(u), u)] = (200, "", u)
+    for pedida, final in [*cargadas.items(), *((u, u) for u in paginas)]:
+        comp.cache[rep.get(clave_url(pedida), pedida)] = (200, "", final)
     comp.comprobar_todas(urls_unicas, hilos)
 
     # Un fallo por URL destino (aunque aparezca en muchas páginas), con su lista de páginas

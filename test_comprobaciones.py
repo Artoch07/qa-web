@@ -311,7 +311,23 @@ def test_al_dia():
     assert d["recorrido"] == [{"fallo_id": 3, "detalle": "enlace y -> HTTP 404"}] and d["fallos"][3]["arreglo"]
 
 
+def test_ritmo_se_recupera_y_texto_visible():
+    srv, raiz = servir(type("W", (Falsa,), {"vistas": {}}))
+    try:
+        s, host = q.SesionAmable(), raiz.split("//")[1]
+        s._esperar_turno = lambda h: 0.0   # sin esperar de verdad
+        s._intervalo[host] = 4.0
+        for _ in range(30):
+            s.get(raiz + "/")
+        assert s._intervalo[host] == 3.0, s._intervalo
+    finally:
+        srv.shutdown()
+    html = "<p>uno<!-- no --></p><script>no</script><noscript><b>no</b></noscript><template><i>no</i></template> dos"
+    assert q.texto_visible(BeautifulSoup(html, "lxml")) == "uno dos"
+
+
 if __name__ == "__main__":
+    test_ritmo_se_recupera_y_texto_visible()
     test_al_dia()
     test_niveles_y_arreglos()
     test_limite_de_peticiones()
