@@ -34,10 +34,12 @@ import argparse
 import csv
 import re
 import sys
+import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urldefrag, urlparse
 
@@ -124,8 +126,99 @@ def host_base(url: str) -> str:
     return h[4:] if h.startswith("www.") else h
 
 
-def es_interna(url: str, base: str) -> bool:
-    return host_base(url) == base
+def es_interna(url: str, base: set[str]) -> bool:
+    """`base`: los dominios propios (el escrito y, si redirige, el de destino)."""
+    return host_base(url) in base
+
+
+def dominios(inicio: str, sesion: requests.Session, verify: bool, timeout: float) -> tuple[set[str], str]:
+    """(dominios propios, dirección de inicio tras las redirecciones)."""
+    try:
+        r = sesion.get(inicio, timeout=timeout, verify=verify)
+    except requests.exceptions.RequestException:
+        return {host_base(inicio)}, inicio
+    return {host_base(inicio), host_base(r.url)}, r.url
+
+
+# ---------------------------------------------------------------------------
+# Peticiones sin saturar la web
+# ---------------------------------------------------------------------------
+
+MOTIVO_LIMITE = "La web limitó las peticiones (HTTP 429): no se ha podido comprobar"
+TIPO_SIN_ANALIZAR = "Página sin analizar: la web limitó las peticiones"
+REINTENTOS_LIMITE = 3
+ESPERA_MAXIMA = 60.0
+
+
+def _limitada(r: requests.Response) -> bool:
+    return r.status_code == 429 or (r.status_code == 503 and "Retry-After" in r.headers)
+
+
+def _espera(r: requests.Response, intento: int) -> float:
+    """Segundos que pide la web (Retry-After, en segundos o fecha); si no dice, 5, 10, 20."""
+    v = r.headers.get("Retry-After", "").strip()
+    try:
+        s = float(v) if v.isdigit() else parsedate_to_datetime(v).timestamp() - time.time()
+    except (TypeError, ValueError):
+        s = 5.0 * 2 ** intento
+    return min(max(s, 1.0), ESPERA_MAXIMA)
+
+
+class SesionAmable(requests.Session):
+    """Sesión que respeta el límite de peticiones: si la web responde 429, espera, reintenta
+    y sigue más despacio con ese dominio. Vale para varios hilos a la vez."""
+
+    def __init__(self, avisar=lambda m: None):
+        super().__init__()
+        self.headers["User-Agent"] = NAVEGADOR
+        self.avisar = avisar
+        self.limitadas = 0          # respuestas que se quedaron en 429 tras insistir
+        self._candado = threading.Lock()
+        self._intervalo: dict[str, float] = {}   # segundos entre peticiones a cada dominio
+        self._turno: dict[str, float] = {}       # cuándo puede salir la siguiente
+        self._frenado: dict[str, float] = {}     # cuándo se bajó el ritmo por última vez
+        self._rendidas: dict[str, int] = {}      # seguidas sin conseguir respuesta
+
+    def _esperar_turno(self, host: str) -> float:
+        while True:
+            with self._candado:
+                ahora = time.monotonic()
+                falta = self._turno.get(host, 0.0) - ahora
+                if falta <= 0:
+                    self._turno[host] = ahora + self._intervalo.get(host, 0.0)
+                    return ahora
+            time.sleep(falta)
+
+    def send(self, peticion, **kw):   # send y no request: así también cubre las redirecciones
+        host = urlparse(peticion.url).netloc
+        intento = 0
+        while True:
+            salida = self._esperar_turno(host)
+            r = super().send(peticion, **kw)
+            if r.request is not peticion:   # redirigida: ese salto ya pasó por aquí
+                return r
+            if not _limitada(r):
+                self._rendidas[host] = 0
+                return r
+            espera = _espera(r, intento)
+            with self._candado:
+                # varios hilos reciben el 429 a la vez: el ritmo solo se baja una vez por tanda
+                if salida >= self._frenado.get(host, 0.0):
+                    if host not in self._intervalo:
+                        self.avisar(f"  {host} limita las peticiones: espero y sigo más despacio "
+                                    "(el análisis tardará más)")
+                    # shortcut: el ritmo no se vuelve a acelerar; si sobra lentitud, recuperarlo poco a poco
+                    self._intervalo[host] = min(max(self._intervalo.get(host, 0.0) * 2, 1.0), 5.0)
+                    self._frenado[host] = time.monotonic()
+            # si la web no afloja, se deja de insistir para no tardar horas
+            if intento >= REINTENTOS_LIMITE or self._rendidas.get(host, 0) >= 3:
+                self._rendidas[host] = self._rendidas.get(host, 0) + 1
+                self.limitadas += 1
+                return r
+            with self._candado:
+                self._turno[host] = max(self._turno.get(host, 0.0), time.monotonic() + espera)
+            r.close()
+            intento += 1
 
 
 def tiene_ext_no_html(url: str) -> bool:
@@ -458,10 +551,10 @@ def formularios(soup: BeautifulSoup, url: str) -> list[dict]:
     return out
 
 
-def revisar_formulario(x: dict, url: str, base: str, html: str, ids_con_label: set) -> list[tuple]:
+def revisar_formulario(x: dict, url: str, base: set[str], html: str, ids_con_label: set) -> list[tuple]:
     """(tipo, detalle) de un formulario, sin enviarlo."""
     out, f, nombre = [], x["form"], x["nombre"]
-    if es_entorno_pruebas(x["action"]) and host_base(x["action"]) != base:
+    if es_entorno_pruebas(x["action"]) and not es_interna(x["action"], base):
         out.append(("Formulario: envía a un sitio incorrecto", f"El {nombre} envía a {x['action']}"))
     elif url.startswith("https://") and x["action"].startswith("http://"):
         out.append(("Formulario: envía a un sitio incorrecto", f"El {nombre} envía sin cifrar a {x['action']}"))
@@ -481,7 +574,7 @@ def revisar_formulario(x: dict, url: str, base: str, html: str, ids_con_label: s
     return out
 
 
-def revisar_pagina(soup: BeautifulSoup, url: str, recursos: list[Recurso], base: str,
+def revisar_pagina(soup: BeautifulSoup, url: str, recursos: list[Recurso], base: set[str],
                    segundos: float = 0.0, x_robots: str = "") -> list[Fallo]:
     """Comprobaciones de una sola página que no necesitan más peticiones."""
     out: list[Fallo] = []
@@ -503,7 +596,7 @@ def revisar_pagina(soup: BeautifulSoup, url: str, recursos: list[Recurso], base:
     can = soup.find("link", rel=lambda v: v and "canonical" in v)
     if can and can.get("href"):
         cu = urljoin(url, can["href"].strip())
-        if host_base(cu) != base:
+        if not es_interna(cu, base):
             add("SEO: canonical a otro dominio", f"El canonical apunta a {cu}")
     if not soup.find("meta", attrs={"name": re.compile(r"^viewport$", re.I)}):
         add("Móvil: falta meta viewport", "La página no tiene <meta name=\"viewport\">")
@@ -517,7 +610,7 @@ def revisar_pagina(soup: BeautifulSoup, url: str, recursos: list[Recurso], base:
             add("Seguridad: contenido mixto (http en https)",
                 f"Recursos cargados por http: {_ejemplos(mixtos)}")
     for r in recursos:
-        if r.tag == "a" and es_entorno_pruebas(r.url) and host_base(r.url) != base:
+        if r.tag == "a" and es_entorno_pruebas(r.url) and not es_interna(r.url, base):
             add("Enlace a entorno de pruebas", f"Enlace «{r.texto or 'sin texto'}» a {r.url}", r.raw)
 
     sin_alt = [_nombre_archivo(urljoin(url, i.get("src") or i.get("data-src") or ""))
@@ -588,6 +681,8 @@ def revisar_sitio(inicio: str, sesion: requests.Session, verify: bool, timeout: 
         except requests.exceptions.RequestException:
             return None
 
+    # un 429 no dice si el archivo existe: en la duda, no se acusa a la web de no tenerlo
+
     r = get(raiz + "/robots.txt")
     robots = r.text if r is not None and r.status_code == 200 else ""
     # Grupo "User-agent: *" con "Disallow: /" a secas = toda la web bloqueada
@@ -604,7 +699,7 @@ def revisar_sitio(inicio: str, sesion: requests.Session, verify: bool, timeout: 
         out.append(nuevo_fallo(raiz + "/robots.txt", "Indexación: robots.txt bloquea toda la web",
                                "robots.txt tiene «User-agent: *» con «Disallow: /»"))
     tiene_sitemap = "sitemap:" in robots.lower() or any(
-        (x := get(raiz + s)) is not None and x.status_code == 200
+        (x := get(raiz + s)) is not None and x.status_code in (200, 429)
         for s in ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml"))
     if not tiene_sitemap:
         out.append(nuevo_fallo(inicio, "SEO: no hay sitemap.xml",
@@ -636,11 +731,15 @@ def revisar_sitio(inicio: str, sesion: requests.Session, verify: bool, timeout: 
 def tiene_favicon(inicio: str, get) -> bool:
     """<link rel=icon> en la portada, o un /favicon.ico que sea una imagen (no una página de error)."""
     r = get(inicio)
+    if r is not None and r.status_code == 429:
+        return True
     if r is not None and r.status_code < 400:
         if any("icon" in " ".join(l.get("rel") or []).lower() for l in BeautifulSoup(r.text, "lxml").find_all("link")):
             return True
     p = urlparse(inicio)
     r = get(f"{p.scheme}://{p.netloc}/favicon.ico")
+    if r is not None and r.status_code == 429:
+        return True
     return (r is not None and r.status_code == 200 and r.content[:1] != b"<"
             and "html" not in r.headers.get("Content-Type", "").lower())
 
@@ -786,7 +885,7 @@ def urls_de_sitemaps(inicio: str, sesion: requests.Session, verify: bool, timeou
     return urls
 
 
-def analizar_pagina(soup: BeautifulSoup, url: str, recursos: list[Recurso], base: str,
+def analizar_pagina(soup: BeautifulSoup, url: str, recursos: list[Recurso], base: set[str],
                     segundos: float, x_robots: str) -> list[Fallo]:
     """Todos los fallos que se ven mirando solo esta página."""
     fallos = []
@@ -803,15 +902,16 @@ def rastrear(inicio: str, max_paginas: int | None, delay: float, sesion: request
              verify: bool, timeout: float, log=print):
     """Recorre la web (todas sus páginas si max_paginas es None) y analiza cada página al
     descargarla; solo se guardan los resultados, no el HTML, para que quepan miles."""
-    base = host_base(inicio)
+    base, final_inicio = dominios(inicio, sesion, verify, timeout)
     limite = min(max_paginas or LIMITE_PAGINAS, LIMITE_PAGINAS)
     cola = deque([normalizar(inicio)])
     vistas = {clave_url(inicio)}
     paginas: dict[str, dict] = {}
     fallos_carga: list[Fallo] = []
+    sin_analizar: list[str] = []
 
     del_sitemap = set()
-    for u in urls_de_sitemaps(inicio, sesion, verify, timeout, log):
+    for u in urls_de_sitemaps(final_inicio, sesion, verify, timeout, log):
         if es_interna(u, base) and not tiene_ext_no_html(u) and clave_url(u) not in vistas:
             vistas.add(clave_url(u))
             del_sitemap.add(normalizar(u))
@@ -825,6 +925,9 @@ def rastrear(inicio: str, max_paginas: int | None, delay: float, sesion: request
             fallos_carga.append(Fallo(url, "URL rota", f"No se pudo cargar: {str(e)[:100]}"))
             continue
 
+        if r.status_code == 429:
+            sin_analizar.append(url)
+            continue
         if r.status_code >= 400:
             # Las páginas internas con error también salen en la comprobación de
             # enlaces; la de inicio y las del sitemap se registran aquí.
@@ -863,7 +966,7 @@ def rastrear(inicio: str, max_paginas: int | None, delay: float, sesion: request
                 cola.append(rec.url)
         time.sleep(delay)
 
-    return paginas, fallos_carga, base, bool(cola)
+    return paginas, fallos_carga, base, bool(cola), sin_analizar, final_inicio
 
 
 # ---------------------------------------------------------------------------
@@ -880,7 +983,7 @@ CATEGORIAS = [
 ]
 
 
-def desglosar(recursos: list[Recurso], base: str) -> dict[str, int]:
+def desglosar(recursos: list[Recurso], base: set[str]) -> dict[str, int]:
     """Cuenta las URLs distintas por tipo; cada URL cuenta una sola vez."""
     tags: dict[str, set[str]] = {}
     for r in recursos:
@@ -905,6 +1008,8 @@ def desglosar(recursos: list[Recurso], base: str) -> dict[str, int]:
 
 def _que_pasa(motivo: str) -> str:
     m = motivo.lower()
+    if "429" in m:
+        return "una página que no hemos podido comprobar (la web limitó nuestras peticiones)"
     if "404" in m:
         return "una página que no existe (error 404)"
     if any(c in m for c in ("500", "502", "503")):
@@ -969,9 +1074,9 @@ class Recomprobacion:
     """Lo que comparten varias recomprobaciones seguidas: la sesión, las páginas ya
     descargadas (cada una se pide una sola vez) y las URLs ya comprobadas."""
 
-    def __init__(self, inseguro: bool = False, timeout: float = 15.0, hilos: int = 4):
-        self.sesion = requests.Session()
-        self.sesion.headers["User-Agent"] = NAVEGADOR
+    def __init__(self, inseguro: bool = False, timeout: float = 15.0, hilos: int = 4, base=()):
+        self.sesion = SesionAmable()
+        self.base = set(base)   # dominios propios que vio el análisis
         self.verify, self.timeout, self.hilos = not inseguro, timeout, hilos
         self.comp = Comprobador(self.sesion, self.verify, timeout, reintentos=1)
         self.paginas: dict[str, dict | Exception] = {}   # url -> análisis de la página, o el error al cargarla
@@ -986,7 +1091,7 @@ class Recomprobacion:
         return url, {"r": r, "soup": soup, "recursos": recursos,
                      "error": buscar_error_servidor(texto_visible(soup)),
                      "lorem": bool(buscar_lorem(soup)), "encabezados": revisar_encabezados(soup),
-                     "fallos": revisar_pagina(soup, r.url, recursos, host_base(url),
+                     "fallos": revisar_pagina(soup, r.url, recursos, self.base | {host_base(url), host_base(r.url)},
                                               r.elapsed.total_seconds(), r.headers.get("X-Robots-Tag", ""))}
 
     def precargar(self, urls) -> None:
@@ -997,10 +1102,11 @@ class Recomprobacion:
                 self.paginas[url] = res
 
 
-def recomprobar_varios(fallos: list[dict], inseguro: bool = False, timeout: float = 15.0) -> list[dict]:
+def recomprobar_varios(fallos: list[dict], inseguro: bool = False, timeout: float = 15.0,
+                      base=()) -> list[dict]:
     """Recomprueba varios fallos ({"tipo","detalle","raw","paginas"}) descargando cada página
     una sola vez para todos. Devuelve un resultado por fallo, en el mismo orden."""
-    rc = Recomprobacion(inseguro, timeout)
+    rc = Recomprobacion(inseguro, timeout, base=base)
     rc.precargar(p for f in fallos if f["tipo"] not in TIPOS_SITIO for p in f["paginas"])
     return [recomprobar(f["tipo"], f["detalle"], f.get("raw", ""), f["paginas"], rc=rc) for f in fallos]
 
@@ -1027,9 +1133,12 @@ def recomprobar(tipo: str, detalle: str, raw: str, paginas: list[str], inseguro:
         return resultado()
 
     if tipo in TIPOS_SITIO:
+        antes = sesion.limitadas
         for f in revisar_sitio(paginas[0], sesion, verify, timeout, []):
             if f.tipo == tipo:
                 sigue(paginas[0], f.detalle)
+        if not siguen and sesion.limitadas > antes:
+            sigue(paginas[0], MOTIVO_LIMITE)
         return resultado()
 
     cargadas = {}
@@ -1044,11 +1153,19 @@ def recomprobar(tipo: str, detalle: str, raw: str, paginas: list[str], inseguro:
             if error or r.status_code >= 400:
                 sigue(p, error or f"HTTP {r.status_code}")
             continue
+        if r.status_code == 429:
+            sigue(p, MOTIVO_LIMITE)
+            continue
         if r.status_code >= 400 or error:
             # sin la página no se puede saber si el fallo concreto está arreglado
             sigue(p, f"La página no se puede revisar ahora: {error or f'HTTP {r.status_code}'}")
             continue
         cargadas[p] = pag
+
+    if tipo == TIPO_SIN_ANALIZAR:   # que cargue no dice que esté bien: su contenido no se revisó
+        for p in cargadas:
+            sigue(p, "Ya carga: vuelve a analizar la web para revisarla")
+        return resultado()
 
     if tipo in ("SEO: título duplicado", "SEO: descripción duplicada"):
         sacar = _titulo if tipo == "SEO: título duplicado" else _descripcion
@@ -1079,7 +1196,7 @@ def recomprobar(tipo: str, detalle: str, raw: str, paginas: list[str], inseguro:
                 if comp.tamanos.get(recs[0].url, 0) > BYTES_IMAGEN_PESADA:
                     sigue(p, f"Sigue pesando {comp.tamanos[recs[0].url] / 1048576:.1f} MB")
             elif estado is None or estado >= 400:
-                sigue(p, err or f"HTTP {estado}")
+                sigue(p, MOTIVO_LIMITE if estado == 429 else err or f"HTTP {estado}")
         elif tipo == "Lorem ipsum":
             if pag["lorem"]:
                 sigue(p, "Sigue habiendo texto lorem ipsum")
@@ -1248,15 +1365,14 @@ def analizar(url_inicio: str, max_paginas: int | None = None, delay: float = 0.3
         import urllib3
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-    sesion = requests.Session()
-    sesion.headers["User-Agent"] = NAVEGADOR
+    sesion = SesionAmable(log)
 
     log(f"Rastreando {url_inicio} ({f'máx. {max_paginas}' if max_paginas else 'todas las'} páginas)...")
-    paginas, fallos, base, truncado = rastrear(
+    paginas, fallos, base, truncado, sin_analizar, final_inicio = rastrear(
         url_inicio, max_paginas, delay, sesion, verify, timeout, log)
 
     if not paginas:
-        motivo = "; ".join(f.detalle for f in fallos) or "sin detalle"
+        motivo = "; ".join(f.detalle for f in fallos) or (MOTIVO_LIMITE if sin_analizar else "sin detalle")
         log(f"No se pudo analizar la web: {motivo}")
         log("Revisa la URL, prueba --inseguro si el certificado es autofirmado, "
             "o comprueba que el sitio no esté bloqueando peticiones automáticas.")
@@ -1265,7 +1381,7 @@ def analizar(url_inicio: str, max_paginas: int | None = None, delay: float = 0.3
     # Fallos de cada página (ya calculados durante el rastreo) y de la web entera
     extra = [f for d in paginas.values() for f in d["fallos"]]
     log("Revisando robots.txt, sitemap, https, página 404 y páginas legales...")
-    extra += revisar_sitio(url_inicio, sesion, verify, timeout,
+    extra += revisar_sitio(final_inicio, sesion, verify, timeout,
                            [r for d in paginas.values() for r in d["recursos"]])
     fallos += agrupar(extra) + duplicados(paginas)
 
@@ -1292,7 +1408,9 @@ def analizar(url_inicio: str, max_paginas: int | None = None, delay: float = 0.3
     grupos: dict[str, dict] = {}
     for r in todos:
         estado, error, _final = comp.cache[r.url]
-        if estado is None:
+        if estado == 429:
+            clase, motivo = "URL dudosa", "HTTP 429"
+        elif estado is None:
             clase, motivo = "URL rota", error
         elif estado in ESTADOS_DUDOSOS and not es_interna(r.url, base):
             clase, motivo = "URL dudosa", f"HTTP {estado}"
@@ -1315,6 +1433,11 @@ def analizar(url_inicio: str, max_paginas: int | None = None, delay: float = 0.3
             g["origenes"].append(r.origen)
 
     dudosos: list[Fallo] = []
+    if sin_analizar:
+        log(f"Aviso: {len(sin_analizar)} página(s) sin analizar porque la web limitó las peticiones")
+        dudosos.append(nuevo_fallo(
+            sin_analizar[0], TIPO_SIN_ANALIZAR,
+            "No se pudieron revisar: vuelve a analizar dentro de un rato", sin_analizar))
     for g in grupos.values():
         et = "/".join(sorted(g["etiquetas"]))
         if g["relativo"]:
@@ -1361,7 +1484,7 @@ def analizar(url_inicio: str, max_paginas: int | None = None, delay: float = 0.3
     log("")
     log(resumen_corto(fallos, dudosos, len(paginas), len(urls_unicas), salida, desglose, avisos))
     return {"fallos": fallos, "dudosos": dudosos, "avisos": avisos, "n_paginas": len(paginas),
-            "n_urls": len(urls_unicas), "truncado": truncado, "desglose": desglose,
+            "n_urls": len(urls_unicas), "truncado": truncado, "desglose": desglose, "dominios": sorted(base),
             "salida": salida, "tecnologia": ficha, "formularios": list(unicos.values())}
 
 

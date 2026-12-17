@@ -274,6 +274,9 @@ def hacer_recorrido(fallos, inseguro: bool, salida: Path, log) -> tuple[list[dic
             nota, error_srv = "", ""
             try:
                 resp = pagina.goto(x.pagina, wait_until="load", timeout=30000)
+                if resp and resp.status == 429:   # la web pide calma: un reintento tras esperar
+                    pagina.wait_for_timeout(15000)
+                    resp = pagina.goto(x.pagina, wait_until="load", timeout=30000)
                 pagina.wait_for_timeout(800)
                 try:
                     error_srv = qa_web.buscar_error_servidor(pagina.inner_text("body", timeout=3000))
@@ -295,6 +298,8 @@ def hacer_recorrido(fallos, inseguro: bool, salida: Path, log) -> tuple[list[dic
                             x.pagina, qa_web.TIPO_ERROR_SERVIDOR,
                             f"La página mostró «{error_srv}» durante el recorrido (intermitente)",
                             usuario=qa_web.USUARIO_ERROR_SERVIDOR))
+                elif resp and resp.status == 429:
+                    nota = qa_web.MOTIVO_LIMITE
                 elif modo == "nada" and x.tipo.startswith("Encabezados"):
                     nota = "Este fallo no se ve en pantalla: es la estructura interna de la página."
                 elif modo != "nada" and not info["encontrados"]:
@@ -416,7 +421,7 @@ def trabajar(url: str, max_paginas: int | None, inseguro: bool, sin_externas: bo
                               "enviar_formularios": enviar, "seguridad": seguridad},
                  "tecnologia": res["tecnologia"], "formularios_enviados": [],
                  "n_paginas": res["n_paginas"], "n_urls": res["n_urls"],
-                 "truncado": res["truncado"], "desglose": res["desglose"],
+                 "truncado": res["truncado"], "desglose": res["desglose"], "dominios": res["dominios"],
                  "fallos": [a_dict(x, "Fallo") for x in res["fallos"]]
                            + [a_dict(x, "Aviso") for x in res["avisos"]]
                            + [a_dict(x, "Dudoso") for x in res["dudosos"]],
@@ -465,7 +470,8 @@ def recomprobar(id_: str, idxs: list[int]) -> dict | None:
     if not datos or not idxs or not all(0 <= i < len(datos["fallos"]) for i in idxs):
         return None
     idxs = list(dict.fromkeys(idxs))
-    res = qa_web.recomprobar_varios([datos["fallos"][i] for i in idxs], datos["opciones"]["inseguro"])
+    res = qa_web.recomprobar_varios([datos["fallos"][i] for i in idxs], datos["opciones"]["inseguro"],
+                                    base=datos.get("dominios", ()))
     fecha, hora = time.strftime("%Y-%m-%d"), time.strftime("%H:%M")
     with CANDADO_JSON:   # releer dentro del candado: otra recomprobación pudo guardar entretanto
         datos = leer(id_)

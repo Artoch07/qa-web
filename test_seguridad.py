@@ -25,6 +25,20 @@ class H(http.server.BaseHTTPRequestHandler):
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 hs, servidor = s.revisar_web(f"http://127.0.0.1:{srv.server_port}/")
+
+
+class Redirige(H):
+    def do_GET(self):
+        self.send_response(302)
+        self.send_header("Location", f"http://127.0.0.1:{srv.server_port}{self.path}")
+        self.end_headers()
+
+
+viejo = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirige)
+threading.Thread(target=viejo.serve_forever, daemon=True).start()
+redirigidos, _ = s.revisar_web(f"http://127.0.0.1:{viejo.server_port}/")
+assert "Archivo expuesto: /.env" in [h["titulo"] for h in redirigidos], redirigidos
+viejo.shutdown()
 srv.shutdown()
 titulos = " | ".join(h["titulo"] for h in hs)
 assert "Archivo expuesto: /.env" in titulos, titulos

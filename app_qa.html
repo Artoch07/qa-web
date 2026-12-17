@@ -261,6 +261,8 @@ const GRAV = {Fallo: ['grave', 'Grave'], Aviso: ['aviso', 'A tener en cuenta'], 
 const post = (u, d) => fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(d || {})});
 
 let actual = null, pestana = 'recorrido', paso = 0, filtroTipo = 'Todos', filtroEstado = 'todos', filtroGrav = 'todas', texto = '';
+let arreglados = new Set();   // índices en «Arreglados»: solo cambia al cambiar de apartado o de análisis
+const archivar = () => arreglados = new Set(actual.fallos.flatMap((f, i) => estadoDe(f) === 'ok' ? [i] : []));
 let sondeo = null, ultimoId = null, recomprobando = new Map(), estadoTrabajo = 'libre';   // índice -> hora de inicio
 
 /* ---------------- historial ---------------- */
@@ -306,6 +308,7 @@ async function abrir(id){
   const nuevo = !actual || actual.id !== id;
   actual = await r.json();
   if (nuevo) { paso = 0; filtroTipo = 'Todos'; filtroEstado = 'todos'; filtroGrav = 'todas'; texto = ''; pestana = actual.recorrido.length ? 'recorrido' : 'fallos'; }
+  archivar();
   mostrar('vRes');
   pintar(); cargarHistorial();
 }
@@ -400,13 +403,15 @@ function pintar(){
   </div>
   ${fichaTecnologia(d)}
   <div class="tabs" role="tablist">
-    ${[['recorrido', '🎯 Recorrido', d.recorrido.length], ['fallos', '📋 Todos los fallos', fs.length], ...(d.seguridad ? [['seguridad', '🛡 Seguridad', d.seguridad.hallazgos.length + d.seguridad.vulnerabilidades.length]] : []), ['botones', '🖱 Botones a mano', '']].map(([k, t, n]) =>
+    ${[['recorrido', '🎯 Recorrido', d.recorrido.length], ['fallos', '📋 Todos los fallos', fs.length - arreglados.size], ['arreglados', '✅ Arreglados', arreglados.size], ...(d.seguridad ? [['seguridad', '🛡 Seguridad', d.seguridad.hallazgos.length + d.seguridad.vulnerabilidades.length]] : []), ['botones', '🖱 Botones a mano', '']].map(([k, t, n]) =>
       `<button class="tab ${pestana === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${pestana === k}">${t}${n !== '' ? `<span class="cn">${n}</span>` : ''}</button>`).join('')}
   </div>
   <div id="cont"></div>`;
   $('#btnRe').onclick = () => reanalizar(d);
-  $('#vRes').querySelectorAll('.tab').forEach(b => b.onclick = () => { pestana = b.dataset.tab; pintar(); });
-  ({recorrido: pintarTour, fallos: pintarFallos, seguridad: pintarSeguridad, botones: pintarPanelBotones})[pestana]();
+  $('#vRes').querySelectorAll('.tab').forEach(b => b.onclick = () => {
+    if (b.dataset.tab !== pestana) { archivar(); filtroTipo = 'Todos'; filtroEstado = 'todos'; }
+    pestana = b.dataset.tab; pintar(); });
+  ({recorrido: pintarTour, fallos: pintarFallos, arreglados: pintarFallos, seguridad: pintarSeguridad, botones: pintarPanelBotones})[pestana]();
 }
 
 /* CMS, plugins, analítica y formularios (los análisis antiguos no lo tienen) */
@@ -524,22 +529,23 @@ document.addEventListener('keydown', e => {
 });
 
 function pintarFallos(){
-  const c = $('#cont'), fs = actual.fallos;
-  const tipos = {}; fs.forEach(f => tipos[f.tipo] = (tipos[f.tipo] || 0) + 1);
+  const c = $('#cont'), fs = actual.fallos, enArreglados = pestana === 'arreglados';
+  const propios = fs.map((f, i) => i).filter(i => arreglados.has(i) === enArreglados);
+  const tipos = {}; propios.forEach(i => tipos[fs[i].tipo] = (tipos[fs[i].tipo] || 0) + 1);
   c.innerHTML = `<div class="barra" id="chips"></div>
     <div class="barra">
       <select class="sel" id="fGrav" aria-label="Filtrar por gravedad">
         ${[['todas', 'Toda gravedad'], ['Fallo', 'Solo graves'], ['Aviso', 'Solo avisos'], ['Dudoso', 'Solo dudosos']].map(([k, t]) => `<option value="${k}" ${filtroGrav === k ? 'selected' : ''}>${t}</option>`).join('')}
       </select>
       <select class="sel" id="fEst" aria-label="Filtrar por estado">
-        ${[['todos', 'Todos los estados'], ['pend', 'Pendientes'], ['ko', 'Siguen fallando'], ['ok', 'Corregidos'], ['nuevo', 'Nuevos']].map(([k, t]) => `<option value="${k}" ${filtroEstado === k ? 'selected' : ''}>${t}</option>`).join('')}
+        ${[['todos', 'Todos los estados'], ['pend', 'Pendientes'], ['ko', 'Siguen fallando'], ['ok', 'Corregidos ahora'], ['nuevo', 'Nuevos']].map(([k, t]) => `<option value="${k}" ${filtroEstado === k ? 'selected' : ''}>${t}</option>`).join('')}
       </select>
       <input class="buscar" id="fTxt" placeholder="Buscar en los fallos…" value="${esc(texto)}" aria-label="Buscar">
       <button class="btn s chico" id="reTodos">↻ Recomprobar los de la lista</button>
     </div>
     <div class="lista" id="lista"></div>`;
   $('#chips').innerHTML = ['Todos', ...Object.keys(tipos).sort()].map(t =>
-    `<button class="chip ${t === filtroTipo ? 'on' : ''}" data-t="${esc(t)}">${t === 'Todos' ? '' : ICONO(t) + ' '}${esc(t)} · ${t === 'Todos' ? fs.length : tipos[t]}</button>`).join('');
+    `<button class="chip ${t === filtroTipo ? 'on' : ''}" data-t="${esc(t)}">${t === 'Todos' ? '' : ICONO(t) + ' '}${esc(t)} · ${t === 'Todos' ? propios.length : tipos[t]}</button>`).join('');
   $('#chips').querySelectorAll('.chip').forEach(b => b.onclick = () => { filtroTipo = b.dataset.t; pintarFallos(); });
   $('#fEst').onchange = e => { filtroEstado = e.target.value; filas(); };
   $('#fGrav').onchange = e => { filtroGrav = e.target.value; filas(); };
@@ -550,7 +556,7 @@ function pintarFallos(){
   function visibles(){
     const q = texto.toLowerCase();
     const peso = {Fallo: 0, Aviso: 1, Dudoso: 2};
-    return fs.map((f, i) => i).sort((a, b) => peso[fs[a].gravedad] - peso[fs[b].gravedad] || a - b).filter(i => { const f = fs[i];
+    return [...propios].sort((a, b) => peso[fs[a].gravedad] - peso[fs[b].gravedad] || a - b).filter(i => { const f = fs[i];
       return (filtroTipo === 'Todos' || f.tipo === filtroTipo)
         && (filtroGrav === 'todas' || f.gravedad === filtroGrav)
         && (filtroEstado === 'todos' || (filtroEstado === 'nuevo' ? f.nuevo : estadoDe(f) === filtroEstado))
@@ -570,7 +576,7 @@ function pintarFallos(){
         </div>
         <div class="lado">${estadoHTML(f)}${botonRe(i)}</div>
       </div>`; }).join('')
-      : `<div class="panel nada">${fs.length ? 'Nada coincide con el filtro.' : '✔ Sin fallos detectados.'}</div>`;
+      : `<div class="panel nada">${propios.length ? 'Nada coincide con el filtro.' : enArreglados ? 'Aún no hay nada arreglado: recomprueba un fallo.' : fs.length ? '✔ Todo arreglado.' : '✔ Sin fallos detectados.'}</div>`;
     activarRe($('#lista'));
   }
 }

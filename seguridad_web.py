@@ -30,6 +30,8 @@ from urllib.parse import urlparse
 import requests
 from bs4 import BeautifulSoup
 
+from qa_web import MOTIVO_LIMITE, SesionAmable
+
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 NOTICIAS = ["https://feeds.feedburner.com/TheHackersNews"]
 DIAS_KEV, DIAS_NOTICIAS, CACHE_SEG = 730, 45, 6 * 3600
@@ -93,7 +95,7 @@ def revisar_web(url: str, verify: bool = True) -> tuple[list[dict], str]:
     out: list[dict] = []
     p = urlparse(url)
     raiz = f"{p.scheme}://{p.netloc}"
-    s = requests.Session()
+    s = SesionAmable()
     s.headers["User-Agent"] = NAVEGADOR
     try:
         try:
@@ -106,6 +108,10 @@ def revisar_web(url: str, verify: bool = True) -> tuple[list[dict], str]:
             r = s.get(url, timeout=20, verify=False)
     except requests.RequestException as e:
         return [hallazgo("No se pudo abrir la web", str(e)[:200], MEDIA)], ""
+    if r.status_code == 429:   # las cabeceras serían las de la página de bloqueo, no las de la web
+        return [hallazgo("No se pudo revisar la seguridad", MOTIVO_LIMITE, MEDIA, "Vuelve a analizar dentro de un rato.")], ""
+    p = urlparse(r.url)   # si redirige a otro dominio, los archivos y el certificado son los de allí
+    raiz = f"{p.scheme}://{p.netloc}"
     h = {k.lower(): v for k, v in r.headers.items()}
     servidor = f"{h.get('server', '')} {h.get('x-powered-by', '')}"
     https = r.url.startswith("https://")
@@ -145,6 +151,9 @@ def revisar_web(url: str, verify: bool = True) -> tuple[list[dict], str]:
             continue
         if x.status_code == 200 and firma in x.text[:20000] and "<html" not in x.text[:200].lower():
             out.append(hallazgo(f"Archivo expuesto: {ruta}", texto, ALTA, f"Bloquea el acceso a {ruta} en el servidor y borra el archivo."))
+
+    if s.limitadas:
+        out.append(hallazgo("Revisión de archivos expuestos incompleta", MOTIVO_LIMITE, BAJA))
 
     soup = BeautifulSoup(r.text, "lxml")
     for lib, minima, texto in LIBRERIAS:

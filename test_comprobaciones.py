@@ -35,7 +35,7 @@ BUENO = f"""<html lang="es"><head><title>Inicio</title><meta name="description" 
 
 def tipos_pagina(html: str, url: str = "https://web.es/", segundos: float = 0.0) -> set:
     soup = BeautifulSoup(html, "lxml")
-    return {f.tipo for f in q.revisar_pagina(soup, url, q.extraer_recursos(soup, url), "web.es", segundos)}
+    return {f.tipo for f in q.revisar_pagina(soup, url, q.extraer_recursos(soup, url), {"web.es"}, segundos)}
 
 
 def test_pagina():
@@ -73,7 +73,7 @@ def test_formularios():
     fs = q.formularios(soup, "https://web.es/contacto")
     assert [f["indice"] for f in fs] == [3, 4], "fuera buscador, carrito y acceso"
     assert fs[1]["nombres"] == ["nombre", "correo", "acepto"], "sin el campo trampa"
-    malo = q.revisar_pagina(soup, "https://web.es/contacto", [], "web.es")
+    malo = q.revisar_pagina(soup, "https://web.es/contacto", [], {"web.es"})
     por_tipo = {f.tipo: f for f in malo if f.tipo.startswith(("Formulario", "Accesibilidad: campos"))}
     assert set(por_tipo) == {"Formulario: envía a un sitio incorrecto", "Formulario: sin aceptación de privacidad",
                              "Formulario: sin antispam visible",
@@ -209,7 +209,82 @@ def test_sitemap_y_todas_las_paginas():
             srv.shutdown()
 
 
+def servir(manejador):
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), manejador)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+class Falsa(http.server.BaseHTTPRequestHandler):
+    """Web de prueba: `limite` respuestas 429 seguidas por dirección, o redirige a `destino`."""
+    limite, destino = 0, ""
+    vistas: dict = {}
+
+    def log_message(self, *a):
+        pass
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        n = self.vistas[self.path] = self.vistas.get(self.path, 0) + 1
+        if self.destino:
+            self.send_response(302)
+            self.send_header("Location", self.destino + self.path)
+            return self.end_headers()
+        if self.path not in ("/", "/b"):
+            self.send_response(404)
+            return self.end_headers()
+        self.send_response(429 if n <= self.limite else 200)
+        if n <= self.limite:
+            self.send_header("Retry-After", "1")
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        if self.command == "GET":
+            yo = f"http://127.0.0.1:{self.server.server_address[1]}"
+            self.wfile.write(f'<html lang="es"><head><title>{self.path}</title><link rel="canonical" '
+                             f'href="{yo}{self.path}"></head><body><h1>x</h1><a href="/b">b</a>'
+                             '</body></html>'.encode())
+
+
+def test_limite_de_peticiones():
+    """Un 429 pasajero se espera y reintenta; si no afloja, es «dudoso», nunca «URL rota»."""
+    for limite, analizadas in ((1, 2), (99, 0)):
+        srv, raiz = servir(type("W", (Falsa,), {"limite": limite, "vistas": {}}))
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                if not analizadas:
+                    s = q.SesionAmable()
+                    r = s.get(raiz + "/")
+                    assert r.status_code == 429 and s.limitadas == 1
+                    fallo = q.recomprobar("SEO: página 404 devuelve 200", "", "", [raiz + "/b"])
+                    assert not fallo["corregido"] and q.MOTIVO_LIMITE in fallo["motivos"], fallo
+                    continue
+                res = q.analizar(raiz + "/", delay=0, salida=Path(d), log=lambda m: None)
+                assert res["n_paginas"] == analizadas, res["n_paginas"]
+                assert not [f for f in res["fallos"] if f.tipo == "URL rota"], res["fallos"]
+        finally:
+            srv.shutdown()
+
+
+def test_redireccion_a_otro_dominio():
+    """Si la dirección escrita redirige a otro dominio, ese también es propio."""
+    final, raiz_final = servir(type("F", (Falsa,), {"vistas": {}}))
+    viejo, raiz_viejo = servir(type("V", (Falsa,), {"destino": raiz_final, "vistas": {}}))
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            res = q.analizar(raiz_viejo + "/", delay=0, salida=Path(d), log=lambda m: None)
+        assert res["n_paginas"] == 2, res["n_paginas"]
+        tipos = {f.tipo for f in res["fallos"] + res["avisos"]}
+        assert "SEO: canonical a otro dominio" not in tipos, tipos
+    finally:
+        viejo.shutdown()
+        final.shutdown()
+
+
 if __name__ == "__main__":
+    test_limite_de_peticiones()
+    test_redireccion_a_otro_dominio()
     test_pagina()
     test_formularios()
     test_tecnologia_y_analitica()
