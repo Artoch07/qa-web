@@ -78,7 +78,7 @@ BOTONES: dict = {"estado": "libre", "log": [], "resultados": {}, "salida": None,
 # Excel
 # ---------------------------------------------------------------------------
 
-COLOR_FILA = {"Fallo": "FDE2E1", "Dudoso": "FEF3C7", "Aviso": "FEF3C7", "OK": "DCFCE7"}
+COLOR_FILA = {"Urgente": "FDE2E1", "Revisar a mano": "F1F5F9", "Mejora": "FEF3C7", "Fallo": "FDE2E1", "Dudoso": "FEF3C7", "Aviso": "FEF3C7", "OK": "DCFCE7"}
 
 
 def guardar_xlsx(ruta: Path, titulo: str, cab: list, filas: list, anchos: tuple) -> None:
@@ -118,12 +118,12 @@ def exportar_xlsx(datos: dict, ruta: Path) -> None:
     filas = []
     for f in datos["fallos"]:
         rc = f.get("recheck")
-        filas.append([f["gravedad"], estado_fallo(f) + (f" ({rc['hora']})" if rc else ""),
-                      f["tipo"], f["detalle"], f["usuario"], len(f["paginas"]),
+        filas.append([NIVEL[f["gravedad"]], estado_fallo(f) + (f" ({rc['hora']})" if rc else ""),
+                      f["tipo"], f["detalle"], f["usuario"], f.get("arreglo", ""), len(f["paginas"]),
                       "\n".join(f["paginas"]), "Sí" if f.get("nuevo") else ""])
-    guardar_xlsx(ruta, "Fallos", ["Gravedad", "Estado", "Tipo", "Detalle", "Qué ve el usuario",
+    guardar_xlsx(ruta, "Fallos", ["Nivel", "Estado", "Tipo", "Detalle", "Qué ve el usuario", "Cómo se arregla",
                                   "Nº páginas", "Páginas", "Nuevo"], filas,
-                 (10, 22, 28, 60, 60, 11, 60, 8))
+                 (15, 22, 28, 60, 60, 60, 11, 60, 8))
 
 
 def exportar_md(datos: dict, salida: Path) -> str:
@@ -343,9 +343,38 @@ def carpeta_de(id_: str) -> Path | None:
     return c if (c / "resultado.json").is_file() else None
 
 
+RE_EXCEPCION = re.compile(r"(No se pudo conectar): HTTPS?ConnectionPool.*")
+NIVEL = {"Fallo": "Urgente", "Aviso": "Mejora", "Dudoso": "Revisar a mano"}
+
+
+def al_dia(datos: dict) -> dict:
+    """Aplica a un análisis guardado los niveles y explicaciones de esta versión."""
+    for f in datos["fallos"]:
+        # antes de la 1.0.5 un 429 (web saturada) se guardaba como enlace roto
+        if f["tipo"] == "URL rota" and f["detalle"].endswith("HTTP 429"):
+            f.update(tipo="URL dudosa", gravedad="Dudoso", usuario=qa_web.MOTIVO_LIMITE)
+        if f["tipo"] == "URL rota" and "/cdn-cgi/" in f["detalle"]:
+            f.update(tipo="URL dudosa", gravedad="Dudoso",
+                     usuario="Es la protección de correo de Cloudflare: en el navegador funciona.")
+        if f["tipo"] == "SEO: canonical a otro dominio":   # antes de la 1.0.5 saltaba al redirigir de dominio
+            destino = qa_web.host_base(f["detalle"].split()[-1])
+            if all(qa_web.host_base(p) == destino for p in f.get("paginas") or ["?"]):
+                f.update(tipo="URL dudosa", gravedad="Dudoso",
+                         usuario="Aviso falso de una versión anterior: el canonical es del mismo dominio.")
+        if f["gravedad"] == "Fallo":
+            f["gravedad"] = qa_web.GRAVEDAD_TIPO.get(f["tipo"], "Fallo")
+        f["detalle"] = RE_EXCEPCION.sub(r"\1: el servidor no responde", f["detalle"])
+        f["arreglo"] = qa_web.COMO_ARREGLAR.get(f["tipo"], "")
+    if datos.get("recorrido"):   # los falsos fallos tampoco salen en el recorrido; `fallos` no se toca (índices)
+        datos["recorrido"] = [p for p in datos["recorrido"] if datos["fallos"][p["fallo_id"]]["gravedad"] != "Dudoso"]
+        for p in datos["recorrido"]:   # cada paso guarda su propia copia del detalle
+            p["detalle"] = datos["fallos"][p["fallo_id"]]["detalle"]
+    return datos
+
+
 def leer(id_: str) -> dict | None:
     c = carpeta_de(id_)
-    return json.loads((c / "resultado.json").read_text(encoding="utf-8")) if c else None
+    return al_dia(json.loads((c / "resultado.json").read_text(encoding="utf-8"))) if c else None
 
 
 def guardar(datos: dict) -> None:
@@ -360,8 +389,8 @@ def historial() -> list[dict]:
     out = []
     for c in RESULTADOS.glob("*/resultado.json"):
         try:
-            d = json.loads(c.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            d = al_dia(json.loads(c.read_text(encoding="utf-8")))
+        except (OSError, ValueError, KeyError):
             continue
         fs = d["fallos"]
         out.append({"id": d["id"], "url": d["url"], "fecha": d["fecha"],

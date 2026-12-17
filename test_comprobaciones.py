@@ -3,6 +3,7 @@
 
 import functools
 import http.server
+import re
 import tempfile
 import threading
 import time
@@ -282,7 +283,37 @@ def test_redireccion_a_otro_dominio():
         final.shutdown()
 
 
+def test_niveles_y_arreglos():
+    """Todo tipo tiene su «cómo se arregla», el nivel lo decide el tipo y Cloudflare no cuenta."""
+    fuente = Path(q.__file__).read_text(encoding="utf-8")
+    prefijos = "SEO|Indexación|Seguridad|Accesibilidad|Móvil|Rendimiento|Legal|Formulario|Favicon|Redes|Analítica|Pie|Encabezados"
+    sin = {t for t in re.findall(rf'"((?:{prefijos}): [^"{{]+)"', fuente) if t not in q.COMO_ARREGLAR}
+    assert not sin, sin
+    assert q.Fallo("p", "Encabezados: salto de nivel", "d").gravedad == "Aviso"
+    assert q.Fallo("p", "URL rota", "d").gravedad == "Fallo"
+    html = '<a href="/cdn-cgi/l/email-protection">correo</a>'
+    assert not q.extraer_recursos(BeautifulSoup(html, "lxml"), "https://web.es/")
+
+
+def test_al_dia():
+    """Los análisis antiguos se ven con los niveles de ahora y sin los falsos fallos, sin mover índices."""
+    import app_qa
+    f = lambda tipo, detalle: {"gravedad": "Fallo", "tipo": tipo, "detalle": detalle, "usuario": "u"}
+    d = app_qa.al_dia({"fallos": [f("URL rota", "enlace x -> HTTP 429"),
+                                  f("URL rota", "enlace https://web.es/cdn-cgi/l/email-protection -> HTTP 404"),
+                                  f("Encabezados: salto de nivel", "d"), f("URL rota", "enlace y -> HTTP 404"),
+                                  {**f("SEO: canonical a otro dominio", "El canonical apunta a https://web.es/a"),
+                                   "paginas": ["https://web.es/a"]},
+                                  {**f("SEO: canonical a otro dominio", "El canonical apunta a https://pre.web.es/a"),
+                                   "paginas": ["https://web.es/a"]}],
+                       "recorrido": [{"fallo_id": 0}, {"fallo_id": 1}, {"fallo_id": 3, "detalle": "viejo"}]})
+    assert [x["gravedad"] for x in d["fallos"]] == ["Dudoso", "Dudoso", "Aviso", "Fallo", "Dudoso", "Fallo"], d["fallos"]
+    assert d["recorrido"] == [{"fallo_id": 3, "detalle": "enlace y -> HTTP 404"}] and d["fallos"][3]["arreglo"]
+
+
 if __name__ == "__main__":
+    test_al_dia()
+    test_niveles_y_arreglos()
     test_limite_de_peticiones()
     test_redireccion_a_otro_dominio()
     test_pagina()

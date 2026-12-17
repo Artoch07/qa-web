@@ -92,7 +92,10 @@ class Fallo:
     paginas: list[str] = field(default_factory=list)  # si el fallo se repite en varias
     usuario: str = ""   # qué ve o nota el usuario al navegar
     raw: str = ""       # href/src tal cual en el HTML de `pagina` (para localizarlo en el recorrido)
-    gravedad: str = "Fallo"   # "Fallo" (grave) o "Aviso" (a tener en cuenta)
+    gravedad: str = "Fallo"   # "Fallo" (urgente) o "Aviso" (mejora)
+
+    def __post_init__(self):   # la gravedad la decide el tipo, se cree el fallo como se cree
+        self.gravedad = GRAVEDAD_TIPO.get(self.tipo, self.gravedad)
 
 
 @dataclass
@@ -329,6 +332,8 @@ def extraer_recursos(soup: BeautifulSoup, url_pagina: str) -> list[Recurso]:
         if not valor or valor.startswith("#") or valor.lower().startswith(ESQUEMAS_IGNORADOS):
             return
         absoluta = normalizar(urljoin(url_pagina, valor))
+        if "/cdn-cgi/" in urlparse(absoluta).path:   # Cloudflare (p. ej. correo oculto): da 404 a un programa
+            return
         if absoluta.startswith(("http://", "https://")):
             recursos.append(Recurso(absoluta, url_pagina, tag, valor,
                                     texto_elemento(el), zona_elemento(el)))
@@ -459,7 +464,57 @@ GRAVEDAD_TIPO = {t: AVISO for t in (
     "Enlace interno con redirección", "Pie: año de copyright desactualizado",
     "Favicon: la web no tiene", "Redes: faltan metadatos Open Graph", "Analítica: página sin medición",
     "Analítica: Universal Analytics obsoleto", "Formulario: sin antispam visible",
-    "Accesibilidad: campos de formulario sin etiqueta")}
+    "Accesibilidad: campos de formulario sin etiqueta",
+    "Encabezados: falta h1", "Encabezados: h1 duplicado", "Encabezados: salto de nivel",
+    "Encabezados: vacío", "SEO: falta <title>",
+    "SEO: URL del sitemap con error")}
+
+COMO_ARREGLAR = {
+    TIPO_ERROR_SERVIDOR: "Mira el registro de errores del servidor o avisa al hosting; en WordPress, desactiva el último plugin o tema cambiado.",
+    "URL rota": "Cambia o quita el enlace o archivo. Si la página se ha movido, redirige la dirección antigua a la nueva (301).",
+    "URL dudosa": "Ábrelo en el navegador: si carga bien, no hay que hacer nada (la web rechaza a los programas).",
+    TIPO_SIN_ANALIZAR: "Vuelve a analizar la web dentro de un rato.",
+    "Lorem ipsum": "Sustituye el texto de relleno por el definitivo, o borra el bloque.",
+    "Contenido de ejemplo o sin procesar": "Borra el contenido de ejemplo; si es un shortcode, activa su plugin o quítalo.",
+    "Encabezados: falta h1": "Pon un único título principal (h1) en la página.",
+    "Encabezados: h1 duplicado": "Deja un solo h1 y convierte los demás en h2.",
+    "Encabezados: salto de nivel": "Usa los niveles en orden (h1, h2, h3); el tamaño se ajusta con estilos, no cambiando de nivel.",
+    "Encabezados: vacío": "Escribe el título o elimina la etiqueta vacía.",
+    "SEO: falta <title>": "Pon un título a la página (campo «Título SEO» en WordPress).",
+    "SEO: falta meta description": "Escribe una descripción de unas 150 letras para la página (con Yoast o Rank Math en WordPress).",
+    "SEO: título duplicado": "Da a cada página un título propio que diga de qué va.",
+    "SEO: descripción duplicada": "Escribe una descripción distinta para cada página.",
+    "SEO: canonical a otro dominio": "Cambia la etiqueta canonical para que apunte a la dirección de la propia página.",
+    "SEO: no hay sitemap.xml": "Genera el sitemap (Yoast o Rank Math lo hacen solos) y decláralo en robots.txt.",
+    "SEO: URL del sitemap con error": "Quita esa dirección del sitemap o recupera la página.",
+    "SEO: página 404 devuelve 200": "Configura el servidor para que las direcciones inexistentes respondan 404.",
+    "Indexación: página con noindex": "Si la página debe salir en Google, quita «noindex» (en WordPress: Ajustes > Lectura y el plugin SEO).",
+    "Indexación: robots.txt bloquea toda la web": "Quita «Disallow: /» de robots.txt (en WordPress, desmarca «Disuadir a los motores de búsqueda»).",
+    "Seguridad: contenido mixto (http en https)": "Cambia esas direcciones de http:// a https://.",
+    "Seguridad: http no redirige a https": "Activa la redirección de http a https en el hosting o el servidor.",
+    "Seguridad: la web no usa https": "Instala un certificado (Let's Encrypt es gratis) y redirige todo a https.",
+    "Enlace a entorno de pruebas": "Cambia el enlace a la dirección real de la web.",
+    "Enlace tel:/mailto: mal formado": "Escríbelo como tel:+34XXXXXXXXX o mailto:correo@dominio.es, sin espacios ni texto de más.",
+    "Legal: falta página obligatoria": "Crea la página y enlázala en el pie de todas las páginas.",
+    "Accesibilidad: imágenes sin alt": "Rellena el texto alternativo de cada imagen (vacío si es solo decorativa).",
+    "Accesibilidad: enlaces sin texto": "Pon texto en el enlace o un aria-label que diga adónde lleva.",
+    "Accesibilidad: falta idioma (lang)": "Añade el idioma a la etiqueta <html>, por ejemplo lang=\"es\".",
+    "Accesibilidad: campos de formulario sin etiqueta": "Añade una etiqueta (label) a cada campo del formulario.",
+    "Móvil: falta meta viewport": "Añade <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">.",
+    "Rendimiento: página lenta": "Activa la caché, reduce el peso de las imágenes y quita plugins que no se usen.",
+    "Rendimiento: imagen muy pesada": "Redimensiona la imagen a como se ve y guárdala en WebP o JPEG comprimido.",
+    "Enlace interno con redirección": "Enlaza directamente a la dirección final.",
+    "Pie: año de copyright desactualizado": "Actualiza el año del pie, o haz que se ponga solo.",
+    "Favicon: la web no tiene": "Sube un icono del sitio (en WordPress: Apariencia > Personalizar > Identidad del sitio).",
+    "Redes: faltan metadatos Open Graph": "Activa las etiquetas para redes sociales en el plugin SEO y elige una imagen.",
+    "Analítica: página sin medición": "Instala la etiqueta de Analytics o Tag Manager en todas las páginas.",
+    "Analítica: Universal Analytics obsoleto": "Sustituye el código UA- por una propiedad de Google Analytics 4.",
+    "Formulario: sin aceptación de privacidad": "Añade una casilla obligatoria que enlace a la política de privacidad.",
+    "Formulario: envía a un sitio incorrecto": "Cambia el destino (action) del formulario a la web real, con https.",
+    "Formulario: sin antispam visible": "Si llega spam, añade un captcha o un campo trampa.",
+    "Formulario: el envío falla": "Revisa la configuración de correo del formulario (SMTP, destinatario) y su plugin.",
+    "Formulario: no se pudo probar el envío": "Envíalo tú a mano y comprueba que llega el correo.",
+}
 TIPOS_ENVIO = {"Formulario: el envío falla", "Formulario: no se pudo probar el envío"}
 
 
@@ -815,7 +870,7 @@ class Comprobador:
         except requests.exceptions.Timeout:
             return None, "Timeout", url
         except requests.exceptions.ConnectionError as e:
-            return None, f"No se pudo conectar: {str(e)[:80]}", url
+            return None, "No se pudo conectar: el servidor no responde", url
         except requests.exceptions.RequestException as e:
             return None, f"Error: {str(e)[:80]}", url
 
@@ -1224,6 +1279,8 @@ def _linea(x: Fallo) -> str:
         l = f"- {x.detalle}\n  aparece en **{len(x.paginas)} páginas**: {ej}{resto}"
     if x.usuario:
         l += f"\n  **Qué ve el usuario:** {x.usuario}"
+    if x.tipo in COMO_ARREGLAR:
+        l += f"\n  **Cómo se arregla:** {COMO_ARREGLAR[x.tipo]}"
     return l
 
 
@@ -1261,8 +1318,8 @@ def generar_informe(fallos: list[Fallo], dudosos: list[Fallo], url: str, n_pagin
     lineas = [f"# Informe QA - {url}", "",
               f"- Páginas analizadas: **{n_paginas}**",
               f"- URLs distintas comprobadas: **{n_urls}**",
-              f"- Fallos graves: **{len(fallos)}**  |  Avisos (a tener en cuenta): **{len(avisos)}**"
-              f"  |  Dudosos (probable bloqueo de bots): **{len(dudosos)}**"]
+              f"- Urgentes: **{len(fallos)}**  |  Mejoras: **{len(avisos)}**"
+              f"  |  Revisar a mano: **{len(dudosos)}**"]
     if desglose:
         lineas.append("")
         lineas += ["### URLs comprobadas, por tipo", "", "| Tipo | URLs |", "|---|---:|"]
@@ -1285,7 +1342,7 @@ def generar_informe(fallos: list[Fallo], dudosos: list[Fallo], url: str, n_pagin
         lineas.append("")
 
     if avisos:
-        lineas += [f"# Avisos - a tener en cuenta ({len(avisos)})", ""]
+        lineas += [f"# Mejoras ({len(avisos)})", ""]
         por_tipo_a: dict[str, list[Fallo]] = {}
         for x in avisos:
             por_tipo_a.setdefault(x.tipo, []).append(x)

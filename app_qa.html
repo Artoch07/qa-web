@@ -83,11 +83,14 @@ details>summary{cursor:pointer;color:var(--sub);font-size:13px}
 .cab{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
 .cab .url{font-size:13px;word-break:break-all}
 .acciones{display:flex;gap:8px;flex-wrap:wrap}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px;margin-top:20px}
-.kpi{background:var(--panel);border:1px solid var(--borde);border-radius:12px;padding:14px 16px;box-shadow:var(--sombra)}
-.kpi .n{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.2}
-.kpi .l{font-size:13px;color:var(--sub);line-height:1.35}
-.kpi.r .n{color:var(--rojo)}.kpi.v .n{color:var(--verde)}.kpi.a .n{color:var(--ambar)}
+.primero{margin-top:16px}.primero h2{margin-top:0}
+.pri{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--borde);word-break:break-word}
+.pri>b{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--rojo2);color:var(--rojo)}
+.cifras{display:flex;flex-wrap:wrap;gap:6px 22px;border-top:1px solid var(--borde);padding-top:12px}
+.cifras b.r{color:var(--rojo)}.cifras b.a{color:var(--ambar)}.cifras b.v{color:var(--verde)}
+.fa .arr{margin-top:6px;font-size:13.5px;background:var(--suave);border-radius:8px;padding:6px 10px}
+.grupo>summary{background:#fff;border:1px solid var(--borde);border-radius:12px;padding:12px 16px;font-weight:600;color:var(--txt);font-size:15px}
+.grupo>.lista{margin:10px 0 0 14px}
 .aviso{border-radius:12px;padding:12px 14px;margin-top:14px;font-size:13.5px;display:flex;gap:10px;align-items:flex-start}
 .aviso.a{background:var(--ambar2);border:1px solid #fde68a}.aviso.i{background:var(--azul2);border:1px solid #c7d2fe}
 .tabs{display:flex;gap:4px;margin:26px 0 14px;border-bottom:1px solid var(--borde);overflow-x:auto;scrollbar-width:none}
@@ -182,8 +185,6 @@ th{font-size:11.5px;color:var(--sub);text-transform:uppercase;letter-spacing:.04
 @media(max-width:640px){
   .campo{flex-direction:column}.campo .btn{padding:13px;justify-content:center}
   .hero{padding:20px}
-  .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  .kpi{padding:10px 12px}.kpi .n{font-size:22px}
   .acciones{width:100%}.acciones .btn{flex:1 1 auto;justify-content:center}
   .fa{grid-template-columns:4px minmax(0,1fr)}
   .fa .cuerpo{padding-right:12px}
@@ -257,7 +258,10 @@ const ICONOS = [['URL', '🔗'], ['Lorem', '📝'], ['Contenido de ejemplo', '�
   ['SEO', '🔍'], ['Indexación', '🚫'], ['Seguridad', '🔒'], ['Accesibilidad', '♿'], ['Móvil', '📱'], ['Rendimiento', '🐢'],
   ['Legal', '⚖️'], ['Enlace tel', '☎️'], ['Enlace a entorno', '🧪'], ['Enlace interno', '↪️'], ['Pie', '📅']];
 const ICONO = t => (ICONOS.find(([p]) => t.startsWith(p)) || [0, '⚠'])[1];
-const GRAV = {Fallo: ['grave', 'Grave'], Aviso: ['aviso', 'A tener en cuenta'], Dudoso: ['dud', 'Dudoso']};
+const GRAV = {Fallo: ['grave', 'Urgente'], Aviso: ['aviso', 'Mejora'], Dudoso: ['dud', 'Revisar a mano']};
+const PRIMERO = ['Error del servidor', 'Indexación', 'Formulario: el envío', 'URL rota', 'Seguridad', 'Formulario', 'Legal'];   // orden de «Arregla primero»
+const peso = t => { const i = PRIMERO.findIndex(p => t.startsWith(p)); return i < 0 ? PRIMERO.length : i; };
+const abiertos = new Map();   // tipo -> grupo desplegado o no, para que no se cierre al repintar
 const post = (u, d) => fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(d || {})});
 
 let actual = null, pestana = 'recorrido', paso = 0, filtroTipo = 'Todos', filtroEstado = 'todos', filtroGrav = 'todas', texto = '';
@@ -272,7 +276,7 @@ async function cargarHistorial(){
     <div class="hi ${actual && actual.id === x.id ? 'on' : ''}" data-id="${esc(x.id)}" role="button" tabindex="0">
       <div class="ini">${esc(host(x.url)[0])}</div>
       <div style="min-width:0"><div class="h">${esc(host(x.url))}</div><div class="f">${esc(x.fecha)} · ${x.n_paginas} pág.</div>
-        <div class="bs">${x.fallos ? `<span class="mini r">${x.fallos} fallos</span>` : '<span class="mini v">sin fallos</span>'}${x.corregidos ? `<span class="mini v">${x.corregidos} ✔</span>` : ''}${x.avisos ? `<span class="mini a">${x.avisos} avisos</span>` : ''}</div></div>
+        <div class="bs">${x.fallos ? `<span class="mini r">${x.fallos} urgentes</span>` : '<span class="mini v">nada urgente</span>'}${x.corregidos ? `<span class="mini v">${x.corregidos} ✔</span>` : ''}${x.avisos ? `<span class="mini a">${x.avisos} mejoras</span>` : ''}</div></div>
       <div class="acc">
         <button class="re" title="Volver a analizar esta web" aria-label="Volver a analizar ${esc(host(x.url))}" data-re="${esc(x.id)}">↻</button>
         <button class="re del" title="Eliminar este análisis" aria-label="Eliminar el análisis de ${esc(host(x.url))} del ${esc(x.fecha)}" data-del="${esc(x.id)}">🗑</button>
@@ -307,7 +311,7 @@ async function abrir(id){
   if (!r.ok) return;
   const nuevo = !actual || actual.id !== id;
   actual = await r.json();
-  if (nuevo) { paso = 0; filtroTipo = 'Todos'; filtroEstado = 'todos'; filtroGrav = 'todas'; texto = ''; pestana = actual.recorrido.length ? 'recorrido' : 'fallos'; }
+  if (nuevo) { paso = 0; filtroTipo = 'Todos'; filtroEstado = 'todos'; filtroGrav = 'todas'; texto = ''; abiertos.clear(); pestana = actual.recorrido.length ? 'recorrido' : 'fallos'; }
   archivar();
   mostrar('vRes');
   pintar(); cargarHistorial();
@@ -370,6 +374,8 @@ function pintar(){
   const d = actual, fs = d.fallos;
   const pend = fs.filter(f => f.gravedad === 'Fallo' && estadoDe(f) !== 'ok').length;
   const corr = fs.filter(f => estadoDe(f) === 'ok').length;
+  const urgentes = fs.map((f, i) => [f, i]).filter(([f]) => f.gravedad === 'Fallo' && estadoDe(f) !== 'ok')
+    .sort(([a], [b]) => peso(a.tipo) - peso(b.tipo) || b.paginas.length - a.paginas.length);
   const dud = fs.filter(f => f.gravedad === 'Dudoso' && estadoDe(f) !== 'ok').length;
   const av = fs.filter(f => f.gravedad === 'Aviso' && estadoDe(f) !== 'ok').length;
   const comp = d.comparacion, nuevos = fs.filter(f => f.nuevo).length;
@@ -392,26 +398,31 @@ function pintar(){
       ? `Este análisis se hizo con un límite de ${d.opciones.max_paginas} páginas y quedaron páginas sin mirar. Pulsa «Volver a analizar» para revisarlas todas.`
       : 'Se alcanzó el tope de seguridad de 5.000 páginas: la web parece tener direcciones infinitas (filtros, calendarios…) y quedan páginas sin analizar.'}</div></div>` : ''}
   </div>
-  <div class="kpis">
-    <div class="kpi"><div class="n">${d.n_paginas}</div><div class="l">páginas analizadas</div></div>
-    <div class="kpi"><div class="n">${d.n_urls}</div><div class="l">URLs comprobadas</div></div>
-    <div class="kpi ${pend ? 'r' : 'v'}"><div class="n">${pend}</div><div class="l">fallos graves pendientes</div></div>
-    <div class="kpi a"><div class="n">${av}</div><div class="l">avisos, a tener en cuenta</div></div>
-    <div class="kpi v"><div class="n">${corr}</div><div class="l">corregidos (recomprobados)</div></div>
-    <div class="kpi"><div class="n" style="color:#64748b">${dud}</div><div class="l">dudosos, revisar a mano</div></div>
-    ${d.seguridad ? `<div class="kpi ${{Alta: 'r', Media: 'a', Baja: 'v'}[d.seguridad.nivel]}"><div class="n">${esc(d.seguridad.nivel)}</div><div class="l">riesgo de seguridad</div></div>` : ''}
+  <div class="panel primero">
+    <h2>${pend ? 'Arregla primero' : '✔ No queda nada urgente'}</h2>
+    ${urgentes.slice(0, 3).map(([f, i], n) => `<div class="pri"><b>${n + 1}</b><div><div>${esc(f.usuario || f.detalle)}</div>
+      <div class="det">${ICONO(f.tipo)} ${esc(f.tipo)}${f.paginas.length > 1 ? ` · en ${f.paginas.length} páginas` : ''}</div></div>
+      <button class="btn s chico" data-ver="${i}">Ver</button></div>`).join('')}
+    <div class="cifras"><span><b class="r">${pend}</b> urgentes</span><span><b class="a">${av}</b> mejoras</span><span><b>${dud}</b> por revisar a mano</span>
+      <span><b class="v">${corr}</b> corregidos</span><span class="det">${d.n_paginas} páginas · ${d.n_urls} URLs${d.seguridad ? ` · riesgo de seguridad: <b>${esc(d.seguridad.nivel)}</b>` : ''}</span></div>
   </div>
-  ${fichaTecnologia(d)}
   <div class="tabs" role="tablist">
-    ${[['recorrido', '🎯 Recorrido', d.recorrido.length], ['fallos', '📋 Todos los fallos', fs.length - arreglados.size], ['arreglados', '✅ Arreglados', arreglados.size], ...(d.seguridad ? [['seguridad', '🛡 Seguridad', d.seguridad.hallazgos.length + d.seguridad.vulnerabilidades.length]] : []), ['botones', '🖱 Botones a mano', '']].map(([k, t, n]) =>
+    ${[['recorrido', '🎯 Recorrido', d.recorrido.length], ['fallos', '📋 Todos los fallos', fs.length - arreglados.size], ['arreglados', '✅ Arreglados', arreglados.size], ...(d.seguridad ? [['seguridad', '🛡 Seguridad', d.seguridad.hallazgos.length + d.seguridad.vulnerabilidades.length]] : []), ['botones', '🖱 Botones a mano', ''], ...(d.tecnologia ? [['tecnologia', '🧩 Tecnología', '']] : [])].map(([k, t, n]) =>
       `<button class="tab ${pestana === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${pestana === k}">${t}${n !== '' ? `<span class="cn">${n}</span>` : ''}</button>`).join('')}
   </div>
   <div id="cont"></div>`;
   $('#btnRe').onclick = () => reanalizar(d);
+  $('#vRes').querySelectorAll('[data-ver]').forEach(b => b.onclick = () => {
+    const f = fs[+b.dataset.ver];
+    if (pestana !== 'fallos') archivar();
+    pestana = 'fallos'; filtroTipo = f.tipo; filtroEstado = 'todos'; filtroGrav = 'todas'; texto = f.detalle; abiertos.set(f.tipo, true);
+    pintar(); $('#cont').scrollIntoView({behavior: 'smooth'});
+  });
   $('#vRes').querySelectorAll('.tab').forEach(b => b.onclick = () => {
-    if (b.dataset.tab !== pestana) { archivar(); filtroTipo = 'Todos'; filtroEstado = 'todos'; }
+    if (b.dataset.tab !== pestana) { archivar(); filtroTipo = 'Todos'; filtroEstado = 'todos'; filtroGrav = 'todas'; texto = ''; }
     pestana = b.dataset.tab; pintar(); });
-  ({recorrido: pintarTour, fallos: pintarFallos, arreglados: pintarFallos, seguridad: pintarSeguridad, botones: pintarPanelBotones})[pestana]();
+  ({recorrido: pintarTour, fallos: pintarFallos, arreglados: pintarFallos, seguridad: pintarSeguridad, botones: pintarPanelBotones,
+     tecnologia: () => $('#cont').innerHTML = fichaTecnologia(d)})[pestana]();
 }
 
 /* CMS, plugins, analítica y formularios (los análisis antiguos no lo tienen) */
@@ -420,7 +431,7 @@ function fichaTecnologia(d){
   if (!t) return '';
   const tags = (xs, gris) => xs.length ? `<div class="tags">${xs.map(([n, v]) => `<span class="tag ${gris ? 'gris' : ''}">${esc(n)}${v ? `<small>${esc(v)}</small>` : ''}</span>`).join('')}</div>` : '<div class="vacio">No se ve en el código de la página</div>';
   const ico = {ok: '✔', falla: '✖', dudoso: '?'};
-  return `<div class="panel" style="margin-top:16px"><h2>🧩 Tecnología de la web</h2>
+  return `<div class="panel"><h2>🧩 Tecnología de la web</h2>
     <div class="ficha">
       <div><h3>CMS y tema</h3>${tags([...t.cms.map(c => [c, '']), ...t.tema.map(x => ['Tema', x])])}</div>
       <div><h3>Plugins (${t.plugins.length})</h3>${tags(t.plugins, true)}</div>
@@ -534,8 +545,8 @@ function pintarFallos(){
   const tipos = {}; propios.forEach(i => tipos[fs[i].tipo] = (tipos[fs[i].tipo] || 0) + 1);
   c.innerHTML = `<div class="barra" id="chips"></div>
     <div class="barra">
-      <select class="sel" id="fGrav" aria-label="Filtrar por gravedad">
-        ${[['todas', 'Toda gravedad'], ['Fallo', 'Solo graves'], ['Aviso', 'Solo avisos'], ['Dudoso', 'Solo dudosos']].map(([k, t]) => `<option value="${k}" ${filtroGrav === k ? 'selected' : ''}>${t}</option>`).join('')}
+      <select class="sel" id="fGrav" aria-label="Filtrar por nivel">
+        ${[['todas', 'Todos los niveles'], ['Fallo', 'Solo urgentes'], ['Aviso', 'Solo mejoras'], ['Dudoso', 'Solo por revisar']].map(([k, t]) => `<option value="${k}" ${filtroGrav === k ? 'selected' : ''}>${t}</option>`).join('')}
       </select>
       <select class="sel" id="fEst" aria-label="Filtrar por estado">
         ${[['todos', 'Todos los estados'], ['pend', 'Pendientes'], ['ko', 'Siguen fallando'], ['ok', 'Corregidos ahora'], ['nuevo', 'Nuevos']].map(([k, t]) => `<option value="${k}" ${filtroEstado === k ? 'selected' : ''}>${t}</option>`).join('')}
@@ -564,19 +575,27 @@ function pintarFallos(){
   }
   function filas(){
     const idx = visibles();
-    $('#lista').innerHTML = idx.length ? idx.map(i => { const f = fs[i];
+    const tarjeta = i => { const f = fs[i];
       return `<div class="fa ${f.gravedad} ${estadoDe(f) === 'ok' ? 'corr' : ''}">
         <div class="bar"></div>
         <div class="cuerpo">
           <div class="t1">${ICONO(f.tipo)} ${esc(f.tipo)} <span class="pill ${GRAV[f.gravedad][0]}">${GRAV[f.gravedad][1]}</span> ${f.nuevo ? '<span class="pill nuevo">Nuevo</span>' : ''}</div>
-          <div class="det" style="margin-top:2px">${esc(f.detalle)}</div>
-          ${f.usuario ? `<div class="usr">👁 ${esc(f.usuario)}</div>` : ''}
+          <div class="usr">${esc(f.usuario || f.detalle)}</div>
+          ${f.arreglo ? `<div class="arr">🔧 ${esc(f.arreglo)}</div>` : ''}
+          ${f.usuario ? `<details class="pags"><summary>Detalle técnico</summary>${esc(f.detalle)}</details>` : ''}
           <div class="pags">${f.paginas.length === 1 ? `En <a href="${esc(f.paginas[0])}" target="_blank" rel="noopener">${esc(f.paginas[0])}</a>`
             : `<details><summary>En ${f.paginas.length} páginas</summary>${f.paginas.map(p => `<div><a href="${esc(p)}" target="_blank" rel="noopener">${esc(p)}</a></div>`).join('')}</details>`}</div>
         </div>
         <div class="lado">${estadoHTML(f)}${botonRe(i)}</div>
-      </div>`; }).join('')
+      </div>`; };
+    const grupos = new Map();   // ya vienen ordenados por nivel: los tipos urgentes salen primero
+    idx.forEach(i => grupos.has(fs[i].tipo) ? grupos.get(fs[i].tipo).push(i) : grupos.set(fs[i].tipo, [i]));
+    $('#lista').innerHTML = idx.length ? [...grupos].map(([t, g]) => g.length <= 3 ? g.map(tarjeta).join('')
+      : `<details class="grupo" data-g="${esc(t)}" ${abiertos.get(t) ? 'open' : ''}><summary>${ICONO(t)} ${esc(t)} · ${g.length}
+          <span class="pill ${GRAV[fs[g[0]].gravedad][0]}">${GRAV[fs[g[0]].gravedad][1]}</span></summary>
+          <div class="lista">${g.map(tarjeta).join('')}</div></details>`).join('')
       : `<div class="panel nada">${propios.length ? 'Nada coincide con el filtro.' : enArreglados ? 'Aún no hay nada arreglado: recomprueba un fallo.' : fs.length ? '✔ Todo arreglado.' : '✔ Sin fallos detectados.'}</div>`;
+    $('#lista').querySelectorAll('.grupo').forEach(g => g.ontoggle = () => abiertos.set(g.dataset.g, g.open));
     activarRe($('#lista'));
   }
 }
